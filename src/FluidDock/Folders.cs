@@ -25,7 +25,6 @@ public sealed class FolderWindow : Sheet
     public FolderWindow(Look look, string path, string name, int count) : base(look, 24)
     {
         (_path, Title) = (path, name);
-        (Width, Height) = (TileWidth * 5 + 40 + 2 * Edge, 76 + 106 * Math.Clamp((count + 4) / 5, 2, 4) + 2 * Edge); // as high as it needs
         _note.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         _back.SetResourceReference(StyleProperty, "IconButton");
         AutomationProperties.SetName(_back, "Back");
@@ -40,6 +39,12 @@ public sealed class FolderWindow : Sheet
         _scroll.Content = new Grid { Children = { _grid, _note } };
         Grid.SetRow(_scroll, 1);
         Body.Child = new Grid { RowDefinitions = { new() { Height = GridLength.Auto }, new() }, Children = { top, _scroll } };
+        // As high as two to four full rows need, which only real tiles can tell
+        Width = TileWidth * 5 + 40 + 2 * Edge;
+        for (var i = 0; i < Math.Clamp((count + 4) / 5, 2, 4) * 5; i++) _grid.Children.Add(IconTile("", new Image { Width = 52, Height = 52 }, TileWidth - 4));
+        Body.Measure(new(Width - 2 * Edge, double.PositiveInfinity));
+        Height = Math.Ceiling(Body.DesiredSize.Height) + 2 * Edge;
+        _grid.Children.Clear();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Back && _before.Count > 0) { e.Handled = true; _back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); } };
         Loaded += (_, _) => _ = Fill();
     }

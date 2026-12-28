@@ -223,7 +223,6 @@ static class Film
     static (BitmapSource Picture, double Wide, double High) Take(Window w)
     {
         (w.WindowStartupLocation, w.ShowActivated, w.Left, w.Top) = (WindowStartupLocation.Manual, false, -9000, -9000);
-        if (w is FolderWindow) w.Height += 24; // without a bar to scroll with
         w.Show();
         var until = DateTime.Now.AddMilliseconds(2500);
         while (DateTime.Now < until) w.Dispatcher.Invoke(() => Thread.Sleep(5), DispatcherPriority.ApplicationIdle);

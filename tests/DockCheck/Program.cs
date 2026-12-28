@@ -30,6 +30,7 @@ static class Program
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
             case "update": Live.Update(args[1], args[2], args[3], args.Length > 4); break;
+            case "folders": Folders(args.Length > 1 ? args[1] : null); break;
             case "film" or "film-tall": return Film.Make(args[1], args[0] == "film-tall", [.. args.Skip(2).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture))]);
             case "watch": return Task.Run(() => MovieCheck.Run(args[1], args[2], [.. args.Skip(3).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture))])).Result;
             case "signed": Check("the app takes this signature", Updater.IsSigned(File.ReadAllBytes(args[1]), File.ReadAllText(args[1] + ".sig"), Updater.Maker)); break;
@@ -40,7 +41,7 @@ static class Program
             case "theme": Live.Theme(args[1], args[2], int.Parse(args[3])); break;
             case "features": Live.Features(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | signed <latest.json> | update <older exe> <newer exe> <folder> [race] | github <older exe> <version> <folder> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait> [always]"); return 2;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | folders [<folder>] | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | signed <latest.json> | update <older exe> <newer exe> <folder> [race] | github <older exe> <version> <folder> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait> [always]"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -167,6 +168,38 @@ static class Program
         Shot(new GroupWindow(black, new Tile { Kind = TileKind.Group, Key = "g", Name = "Office", Members = some.Select((a, i) => Of(a, i == 0)).ToList() }, _ => { }, _ => { }, _ => { }), "group");
         Shot(new FolderWindow(black, Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Windows", 60), "folder");
         Shot(new MenuWindow([new("Untitled - Notepad", "\uE737", () => { }), null, new("Open another", "\uE8A7", () => { }), new("Remove from Dock", "\uE77A", () => { })], new Look(Look.Parse("#F3C6D3")!.Value, BarShape.Dock, BarFinish.Glass)), "menu-rose");
+        app.Shutdown();
+    }
+
+    /// <summary>The sheet of a folder shows up to 20 files in full, and has a bar to scroll with only for more.</summary>
+    static void Folders(string? pictures)
+    {
+        App.OnlyStyles = true; var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.InitializeComponent();
+        var all = Directory.CreateTempSubdirectory("FluidDock-folders");
+        static IEnumerable<DependencyObject> Inside(DependencyObject o) => Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(o)).Select(i => VisualTreeHelper.GetChild(o, i)).SelectMany(c => Inside(c).Prepend(c));
+        foreach (var count in new[] { 0, 3, 8, 10, 11, 20, 21, 70 })
+        {
+            var folder = all.CreateSubdirectory(count.ToString());
+            for (var i = 0; i < count; i++) File.WriteAllText(Path.Combine(folder.FullName, i % 3 == 0 ? $"A long name that needs two lines {i}.txt" : $"{i}.txt"), "");
+            var w = new FolderWindow(new Look(Colors.Black, BarShape.Dock, BarFinish.Glass), folder.FullName, "Test", count) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, Left = -9000, Top = -9000 };
+            w.Show();
+            var until = DateTime.Now.AddMilliseconds(900);
+            while (DateTime.Now < until) w.Dispatcher.Invoke(() => Thread.Sleep(5), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var scroll = Inside(w).OfType<System.Windows.Controls.ScrollViewer>().First();
+            var tiles = Inside(scroll).OfType<System.Windows.Controls.Button>().Count();
+            Check($"{count} files: {tiles} tiles, {scroll.ExtentHeight:0.#} high in {scroll.ViewportHeight:0.#}", tiles == Math.Min(count, FolderWindow.Most) + (count > FolderWindow.Most ? 1 : 0) && scroll.ComputedVerticalScrollBarVisibility == Visibility.Visible == count > 20);
+            if (pictures is not null)
+            {
+                Directory.CreateDirectory(pictures);
+                var root = (FrameworkElement)w.Content;
+                root.BeginAnimation(UIElement.OpacityProperty, null); root.Opacity = 1; root.RenderTransform = Transform.Identity; root.UpdateLayout();
+                var picture = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32); picture.Render(root);
+                using var file = File.Create(Path.Combine(pictures, $"{count:00}.png"));
+                new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } }.Save(file);
+            }
+            w.Close();
+        }
+        all.Delete(true);
         app.Shutdown();
     }
 

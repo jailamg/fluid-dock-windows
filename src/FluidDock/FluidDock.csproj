@@ -15,7 +15,7 @@
     <Copyright>Copyright (C) 2026 jailamg. GNU GPL version 3.</Copyright>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);WFAC010;WFO0003</NoWarn>
-    <Version>0.5.2</Version>
+    <Version>0.5.3</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Drawn by tools/make-icon.py -->
     <ApplicationIcon>app.ico</ApplicationIcon>
