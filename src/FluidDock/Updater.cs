@@ -10,7 +10,7 @@ namespace FluidDock;
 public sealed record Update(Version Version, string Sha256, string Notes);
 
 /// <summary>
-/// New versions come from the releases of a public repository that holds nothing else. Each has FluidDock.exe and latest.json
+/// New versions come from the releases of the repository of the app. Each has FluidDock.exe and latest.json
 /// (version, sha256, notes), signed in latest.json.sig with a key that is not on GitHub (tools/signing-key.ps1): whoever gets into
 /// the account still cannot send out a version that this app takes. Nothing about the user or the PC is sent, and nothing is installed without a click.
 ///
@@ -19,7 +19,7 @@ public sealed record Update(Version Version, string Sha256, string Notes);
 /// </summary>
 public static class Updater
 {
-    public const string Repo = "jailamg/fluid-dock-releases", Page = $"https://github.com/{Repo}/releases/latest";
+    public const string Repo = "jailamg/fluid-dock-windows", Page = $"https://github.com/{Repo}/releases/latest";
     /// <summary>The public half of the key: where it lies on the curve P-256, X and Y.</summary>
     internal const string Maker = "IJ64a7SgFDwY3XVKCCKeUJi5HcafoVLIpm617YUuieiyEOCS8UDfZ0pQFfflyLZtvVpKtc9IpL9RQGLxS9o+zQ==";
     private const string Install = "--install";

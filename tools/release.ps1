@@ -1,4 +1,4 @@
-# Publishes the version in FluidDock.csproj for everyone: the app looks at the releases of the public repository, which holds nothing else.
+# Publishes the version in FluidDock.csproj for everyone: the app looks at the releases of its own repository. Push first: GitHub puts the tag on what is there.
 #   .\tools\release.ps1 -Notes "What is new, for the user"
 # It signs the version with the key of signing-key.ps1. Raise <Version> in src\FluidDock\FluidDock.csproj first. A dock running from dist is left alone. -Try builds and checks, and publishes nothing.
 param([Parameter(Mandatory)][string]$Notes, [switch]$Try)
@@ -24,7 +24,7 @@ $found = Get-ChildItem "$root\src\FluidDock\obj\Release\$target" -Recurse -Filte
 if (-not $found) { throw 'There is no program to look through.' }
 foreach ($file in $found) {
     $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($file.FullName)).Replace([string][char]0, '') # without zeros, both kinds of text read the same
-    if ($text.IndexOf('fluid-dock-releases', [StringComparison]::Ordinal) -lt 0) { throw "The look through $($file.FullName) does not work." }
+    if ($text.IndexOf($repo, [StringComparison]::Ordinal) -lt 0) { throw "The look through $($file.FullName) does not work." }
     foreach ($word in $env:USERNAME, $root) { if ($text.IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$($file.FullName) contains $word." } }
 }
 

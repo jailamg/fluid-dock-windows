@@ -9,7 +9,7 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 
 ## Download
 
-Get `FluidDock.exe` from the [latest release](https://github.com/jailamg/fluid-dock-releases/releases/latest), put it in a folder of your own, and double-click it.
+Get `FluidDock.exe` from the [latest release](https://github.com/jailamg/fluid-dock-windows/releases/latest), put it in a folder of your own, and double-click it.
 It needs 64-bit Windows 10 (version 2004 or later) or Windows 11, and nothing else. Windows may warn that the app is not signed: choose *More info*, then *Run anyway*, if you downloaded it from there.
 To close it, right-click the line between the icons and choose *Exit*.
 
@@ -50,7 +50,7 @@ Needs the .NET 10 SDK. `publish.ps1` makes one exe, `dist\FluidDock.exe`, that r
 Settings are in `%APPDATA%\FluidDock`.
 
 Updates are signed with a key that is only on the maker's PC and in its backup, never in this repository or on GitHub; `tools\signing-key.ps1` makes, copies and restores it.
-`tools\release.ps1 -Notes "What is new"` publishes the version in `FluidDock.csproj` to [fluid-dock-releases](https://github.com/jailamg/fluid-dock-releases), where the app looks for updates. `-Try` does everything but publish.
+`tools\release.ps1 -Notes "What is new"` publishes the version in `FluidDock.csproj` to the [releases](https://github.com/jailamg/fluid-dock-windows/releases) of this repository, where the app looks for updates. `-Try` does everything but publish.
 
 `tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>`, `themes <folder>`, `figures <folder>` and `windows <folder>` run quietly.
 `update <older exe> <newer exe> <folder> [race]` goes through a whole update from a small server on this PC, with two Debug builds, and `github` does it from the real releases.
