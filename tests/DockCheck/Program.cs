@@ -1,0 +1,248 @@
+// Checks without a window or the mouse. DockCheck pictures <folder> | logic | apps | files
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using FluidDock;
+
+static class Program
+{
+    static int _failed;
+    static void Check(string what, bool ok, object? got = null)
+    {
+        Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}{(got is null ? "" : $"  [{got}]")}");
+        if (!ok) _failed++;
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        switch (args.FirstOrDefault())
+        {
+            case "pictures": Pictures(args[1]); break;
+            case "logic": Logic(); break;
+            case "apps": ListApps(); break;
+            case "files": Files(); break;
+            case "windows": Windows(args[1]); break;
+            case "taskbar": Live.Taskbar(args[1], args[2]); break;
+            case "open": Live.Open(args[1]); break;
+            case "cover": Live.Cover(args[1], args[2]); break;
+            case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | live <exe> <folder> <seconds to wait>"); return 2;
+        }
+        return _failed == 0 ? 0 : 1;
+    }
+
+    static DockView View(Look look, IReadOnlyList<InstalledApp> apps, double zoom = 1.7, double icon = 50)
+    {
+        var view = new DockView { WantedIcon = icon, Zoom = zoom, WidestBar = 1400 };
+        view.SetLook(look);
+        view.Measure(new Size(1200, 260));
+        view.Arrange(new Rect(0, 0, 1200, 260));
+        var order = new List<Tile> { New(view, TileKind.Launcher, "All apps", null) };
+        var pins = Apps.Defaults(apps);
+        foreach (var p in pins.Where(p => p.IsApp)) order.Add(New(view, TileKind.App, p.Name, p.Id, true));
+        order.Add(New(view, TileKind.Line, "", "1"));
+        foreach (var a in apps.Where(a => a.Name is "Claude" or "Excel" or "CPU-Z").Take(3)) order.Add(New(view, TileKind.App, a.Name, a.Id));
+        order.Add(New(view, TileKind.Line, "", "2"));
+        foreach (var p in pins.Where(p => !p.IsApp)) order.Add(New(view, TileKind.File, p.Name, p.Id, true));
+        order.Add(New(view, TileKind.Bin, "Recycle Bin", null));
+        order[1].Lit.Target = 1; order[2].Lit.Target = 1; order[2].Front.Target = 1;
+        view.Arrange(order);
+        view.Rise(true);
+        view.Settle();
+        return view;
+    }
+
+    static Tile New(DockView view, TileKind kind, string name, string? id, bool pinned = false)
+    {
+        var tile = new Tile { Kind = kind, Key = kind + (id ?? ""), Id = id ?? "", Name = name, Pinned = pinned };
+        tile.Presence.Settle();
+        if (kind == TileKind.Launcher) view.PaintLauncher(tile);
+        else if (kind == TileKind.Bin) view.Paint(tile, Apps.BinPictureAsync(true, 100).Result);
+        else if (kind is TileKind.App or TileKind.File) view.Paint(tile, Apps.PictureAsync(id!, 100, kind == TileKind.App).Result);
+        return tile;
+    }
+
+    static void Shoot(DockView view, string file, Color back)
+    {
+        view.Draw();
+        var visual = new DrawingVisual();
+        using (var c = visual.RenderOpen())
+        {
+            c.DrawRectangle(new LinearGradientBrush(back, Color.FromRgb(0xE0, 0x7A, 0x8C), 20), null, new Rect(0, 0, 1200, 260));
+            c.DrawRectangle(new VisualBrush(view) { Stretch = Stretch.None, ViewboxUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, 1200, 260) }, null, new Rect(0, 0, 1200, 260));
+        }
+        var picture = new RenderTargetBitmap(1200, 260, 96, 96, PixelFormats.Pbgra32);
+        picture.Render(visual);
+        var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } };
+        using var to = File.Create(file);
+        png.Save(to);
+    }
+
+    static void Run(DockView view, double seconds) { for (; seconds > 0; seconds -= 1 / 60.0) { view.Advance(1 / 60.0); view.Draw(); } }
+
+    static void Pictures(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var apps = Apps.ListAsync().Result;
+        var black = new Look(Colors.Black, BarShape.Dock, BarFinish.Glass);
+        var blue = Color.FromRgb(0x4A, 0x7C, 0xE8);
+        var n = 0;
+        void Shot(DockView v, string what) => Shoot(v, Path.Combine(folder, $"{n++:00}-{what}.png"), blue);
+
+        var view = View(black, apps);
+        Shot(view, "rest");
+        var x = view.Tiles[4].Middle;
+        view.MouseAt(new Point(x, 230)); Run(view, 0.07); Shot(view, "hover-70ms");
+        Run(view, 1); Shot(view, "hover");
+        view.MouseAt(new Point(view.Tiles[0].Middle, 230)); Run(view, 1); Shot(view, "hover-left-end");
+        view.MouseAt(null); Run(view, 1.5);
+        view.Hop(view.Tiles[5], 1); Run(view, 0.3); Shot(view, "hop"); Run(view, 0.38); Shot(view, "landing");
+        Run(view, 1.5);
+        var dragged = view.Tiles[3];
+        view.DragStart(dragged, new Point(dragged.Middle, 220)); view.DragTo(new Point(420, 90)); Run(view, 0.6); Shot(view, "drag-off");
+        view.DragEnd(true); Run(view, 0.18); Shot(view, "burst"); Run(view, 0.4); Shot(view, "drops-land");
+        Run(view, 2);
+        view.Rise(false); Run(view, 0.12); Shot(view, "sinking"); Run(view, 1.5);
+        view.Rise(true); foreach (var ms in new[] { 60, 60, 80, 150 }) { Run(view, ms / 1000.0); Shot(view, "rising"); }
+        Shot(View(new(Look.Parse("#0B5A7A")!.Value, BarShape.Round, BarFinish.Gradient), apps), "round-ocean");
+        var edge = View(new(Look.Parse("#F4F4F7")!.Value, BarShape.Edge, BarFinish.Solid), apps);
+        edge.MouseAt(new Point(edge.Tiles[6].Middle, 230)); Run(edge, 1); Shot(edge, "edge-white");
+    }
+
+    /// <summary>Pictures of the settings and of a menu in a light colour, without showing them.</summary>
+    static void Windows(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        App.OnlyStyles = true; var app = new App(); app.InitializeComponent();
+        void Shot(Window w, string name)
+        {
+            w.WindowStartupLocation = WindowStartupLocation.Manual; w.ShowActivated = false; w.ShowInTaskbar = false; w.Left = -9000; w.Top = -9000; w.Show();
+            var until = DateTime.Now.AddMilliseconds(900);
+            while (DateTime.Now < until) w.Dispatcher.Invoke(() => Thread.Sleep(5), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var root = (FrameworkElement)w.Content; root.Opacity = 1;
+            var picture = new RenderTargetBitmap((int)w.ActualWidth, (int)w.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            var back = new DrawingVisual(); using (var c = back.RenderOpen()) c.DrawRectangle(w.Background == Brushes.Transparent ? Brushes.SteelBlue : w.Background, null, new Rect(0, 0, w.ActualWidth, w.ActualHeight));
+            picture.Render(back); picture.Render(root);
+            using var to = File.Create(Path.Combine(folder, name + ".png")); var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } }; png.Save(to);
+        }
+        var settings = new SettingsWindow(new Settings(), () => { });
+        Shot(settings, "settings-dock");
+        ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[1]).IsChecked = true;
+        Shot(settings, "settings-look");
+        Shot(new MenuWindow([new("Untitled - Notepad", "\uE737", () => { }), null, new("Open another", "\uE8A7", () => { }), new("Remove from Dock", "\uE77A", () => { })], new Look(Look.Parse("#F3C6D3")!.Value, BarShape.Dock, BarFinish.Glass)), "menu-rose");
+        app.Shutdown();
+    }
+
+    static void Logic()
+    {
+        var view = View(new(Colors.Black, BarShape.Dock, BarFinish.Glass), []);
+        view = new DockView { WantedIcon = 50, Zoom = 1.8, WidestBar = 1400 };
+        view.SetLook(new(Colors.Black, BarShape.Dock, BarFinish.Glass));
+        view.Measure(new Size(1200, 260)); view.Arrange(new Rect(0, 0, 1200, 260));
+        Tile T(int i) { var t = new Tile { Kind = TileKind.App, Key = "k" + i, Name = "App " + i, Pinned = true }; t.Presence.Settle(); return t; }
+        var tiles = Enumerable.Range(0, 12).Select(T).ToList();
+        view.Arrange(tiles); view.Rise(true); view.Settle();
+
+        // Every place in the dock: the icon that was under the mouse at rest is the one that grows and stays under it.
+        var places = tiles.ToDictionary(t => t, t => t.Middle);
+        var wrong = 0; double largest = 0, slip = 0;
+        foreach (var t in tiles)
+        {
+            view.MouseAt(new Point(places[t], 220)); Run(view, 0.8);
+            if (view.Hover != t) wrong++;
+            slip = Math.Max(slip, Math.Abs(t.Middle - places[t]));
+            largest = Math.Max(largest, t.Size);
+        }
+        Check("the icon under the mouse stays under it", wrong == 0 && slip < 1, $"wrong {wrong}, slipped {slip:0.00}");
+        Check("it reaches nearly the chosen zoom", largest is > 83 and < 91, largest);
+
+        var overlaps = 0; var random = new Random(4); double x = 300;
+        for (var i = 0; i < 1500; i++)
+        {
+            x = Math.Clamp(x + random.Next(-60, 61), 240, 960);
+            view.MouseAt(new Point(x, 220)); view.Advance(1 / 60.0); view.Draw();
+            for (var k = 1; k < tiles.Count; k++) if (tiles[k].Middle - tiles[k - 1].Middle < (tiles[k].Size + tiles[k - 1].Size) / 2) overlaps++;
+        }
+        Check("icons never overlap while the mouse shakes", overlaps == 0, overlaps);
+        view.MouseAt(null);
+        var frames = 0;
+        while (!view.AtRest && frames++ < 600) { view.Advance(1 / 60.0); view.Draw(); }
+        Check("it comes to rest, so it uses no processor", frames < 300, $"{frames / 60.0:0.0} s");
+        Check("back in place", tiles.All(t => Math.Abs(t.Middle - places[t]) < 0.5));
+
+        var swapped = tiles.ToList(); (swapped[2], swapped[7]) = (swapped[7], swapped[2]);
+        view.Arrange(swapped); view.Draw();
+        Check("a new order starts from the old places", tiles.All(t => Math.Abs(t.Middle - places[t]) < 0.5));
+        Run(view, 2);
+        Check("and ends in the new ones", Math.Abs(tiles[2].Middle - places[tiles[7]]) < 0.5);
+
+        view.Arrange(swapped.Skip(1).ToList()); Run(view, 2);
+        Check("a removed tile goes away", view.Tiles.Count == 11 && view.AtRest, view.Tiles.Count);
+        view.Hop(swapped[4], 3); Run(view, 0.62 * 3 + 2);
+        Check("hops end", swapped[4].Hop < 0 && view.AtRest);
+        view.Rise(false); Run(view, 2);
+        Check("hidden at rest", view.Hidden && view.AtRest);
+        view.Rise(true);
+        view.Arrange(Enumerable.Range(0, 60).Select(T).ToList()); view.Settle();
+        Check("many icons shrink to fit the screen", view.RestWidth <= 1400, $"{view.RestWidth:0} wide, icons {view.Icon:0}");
+
+        view.MouseAt(new Point(600, 220));
+        var watch = Stopwatch.StartNew();
+        for (var i = 0; i < 300; i++) { view.MouseAt(new Point(500 + i % 200, 220)); view.Advance(1 / 60.0); view.Draw(); }
+        Check("a frame with 60 icons is quick to work out", watch.ElapsedMilliseconds / 300.0 < 4, $"{watch.ElapsedMilliseconds / 300.0:0.00} ms");
+
+        Check("broken settings still open", Settings.Parse("{\"IconSize\":9999,\"Zoom\":-3,\"Pins\":[null,{\"Id\":\"\",\"Name\":\"x\"},{\"Id\":\"a\",\"Name\":\"A\"},{\"Id\":\"A\",\"Name\":\"B\"}],\"BarShape\":null,\"Show\":\"nonsense\"}")
+            is { IconSize: 80, Zoom: 1, Pins.Count: 1, BarShape: "Dock" } s && s.When() == ShowWhen.Uncovered);
+    }
+
+    static void ListApps()
+    {
+        var watch = Stopwatch.StartNew();
+        var apps = Apps.ListAsync().Result;
+        Check("apps listed", apps.Count > 20, $"{apps.Count} in {watch.ElapsedMilliseconds} ms");
+        foreach (var p in Apps.Defaults(apps)) Console.WriteLine($"     starts with: {p.Name}  {p.Id}");
+        watch.Restart();
+        var without = apps.Where(a => Apps.PictureAsync(a.Id, 96).Result is null).Select(a => a.Name).ToList();
+        Check("every app has a picture", without.Count == 0, $"{without.Count} without: {string.Join(", ", without)}; {watch.ElapsedMilliseconds} ms");
+        Check("bin pictures", Apps.BinPictureAsync(true, 96).Result is not null && Apps.BinPictureAsync(false, 96).Result is not null);
+        Seen? seen = null;
+        using var ready = new ManualResetEventSlim();
+        using var watcher = new Watcher();
+        watcher.Changed += s => { seen ??= s; ready.Set(); };
+        watcher.Start();
+        ready.Wait(5000);
+        Check("open windows seen", seen is { Windows.Count: > 0 }, seen?.Windows.Count);
+        foreach (var w in seen!.Windows) Console.WriteLine($"     {DockWindow.Identify(w)?.Name ?? "?"}  <- {Path.GetFileName(w.Exe)} / {w.AppId ?? "-"}");
+    }
+
+    /// <summary>Adding shortcuts and programs, with files of our own.</summary>
+    static void Files()
+    {
+        var root = Directory.CreateTempSubdirectory("DockCheck").FullName;
+        Environment.SetEnvironmentVariable("DOCK_SETTINGS", Path.Combine(root, "settings"));
+        _ = Apps.ListAsync().Result;
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        var link = Path.Combine(root, "My tool.lnk");
+        dynamic made = shell.CreateShortcut(link);
+        made.TargetPath = Path.Combine(Environment.SystemDirectory, "whoami.exe"); made.Save();
+        var pin = Apps.Run(() => Apps.PinFor(link)).Result;
+        Check("a shortcut is copied", pin.Id != link && File.Exists(pin.Id) && pin is { Name: "My tool", IsApp: true }, pin.Id);
+        Check("its program is found", Apps.Run(() => Apps.TargetOf(pin.Id)).Result?.EndsWith("whoami.exe", StringComparison.OrdinalIgnoreCase) == true);
+        Check("a second one gets its own name", Apps.Run(() => Apps.PinFor(link)).Result.Id.EndsWith("My tool 2.lnk"));
+        Apps.Forget(pin.Id); Apps.Forget(link);
+        Check("only our copy is thrown away", !File.Exists(pin.Id) && File.Exists(link));
+        var folder = Apps.PinFor(root);
+        Check("a folder stays a folder", folder is { IsApp: false } && folder.Id == root);
+        var script = Path.Combine(root, "write it.cmd");
+        File.WriteAllText(script, "@echo %~1>\"%~dp0out.txt\"");
+        Check("opening works", Apps.OpenAsync(script, [Path.Combine(root, "a b.txt")]).Result is null);
+        for (var i = 0; i < 50 && !File.Exists(Path.Combine(root, "out.txt")); i++) Thread.Sleep(100);
+        Thread.Sleep(300);
+        Check("a file name with a space arrives whole", File.Exists(Path.Combine(root, "out.txt")) && File.ReadAllText(Path.Combine(root, "out.txt")).Trim().EndsWith("a b.txt"));
+        Check("a missing app gives a message", Apps.OpenAsync(Path.Combine(root, "gone.exe")).Result is { Length: > 0 });
+        Directory.Delete(root, true);
+    }
+}

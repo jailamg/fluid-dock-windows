@@ -1,0 +1,659 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace FluidDock;
+
+/// <summary>The dock on the screen: where it is, when it shows, what is in it, and what happens on a click or a drop.</summary>
+public sealed class DockWindow : Window
+{
+    /// <summary>An app dragged from the list of all apps.</summary>
+    public const string AppFormat = "FluidDock.App";
+
+    private readonly Settings _settings;
+    private readonly DockView _view = new();
+    private readonly Watcher _watcher = new();
+    private readonly DispatcherTimer _hover = new();
+    private readonly Dictionary<string, Tile> _tiles = [];
+    private Seen _seen = new([], 0, false, false, false);
+    private nint _hwnd;
+    private Box _screen;
+    private double _scale = 1;
+    private int _picturePixels;
+    private bool _engaged, _reserved, _outOfSight, _gone;
+    private uint _taskbarCreated;
+    private Look _look;
+    private MenuWindow? _menu;
+    private LauncherWindow? _launcher;
+    private SettingsWindow? _settingsWindow;
+
+    public DockWindow(Settings settings)
+    {
+        _settings = settings;
+        _look = Look.From(settings);
+        (Title, WindowStyle, ResizeMode, AllowsTransparency, Background) = ("Fluid Dock", WindowStyle.None, ResizeMode.NoResize, true, Brushes.Transparent);
+        (ShowInTaskbar, ShowActivated, Topmost, AllowDrop, Content) = (false, false, true, true, _view);
+        (Width, Height) = (10, 10);
+        System.Windows.Automation.AutomationProperties.SetName(this, "Dock");
+        ReadSettings();
+
+        _hover.Tick += (_, _) => { _hover.Stop(); _engaged = MouseHere; ShowOrHide(); };
+        MouseEnter += (_, _) => Consider(_view.Risen ? 1 : 130); // a short wait, so that passing the edge does not call it
+        MouseLeave += (_, _) => { if (!_pressing) _view.MouseAt(null); Consider(420); };
+        PreviewMouseMove += OnMove;
+        PreviewMouseLeftButtonDown += OnDown;
+        PreviewMouseLeftButtonUp += OnUp;
+        PreviewMouseRightButtonUp += (_, e) => OpenMenu(_view.TileAt(e.GetPosition(_view).X));
+        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && _view.TileAt(e.GetPosition(_view).X) is { Kind: TileKind.App } t) Start(t); };
+        LostMouseCapture += (_, _) => { if (_dragging) FinishDrag(false); _pressing = false; };
+        DragEnter += OnDragOver;
+        DragOver += OnDragOver;
+        DragLeave += (_, _) => { RemoveGap(); Consider(420); };
+        Drop += OnDrop;
+
+        SourceInitialized += OnSource;
+        Loaded += (_, _) => { Sync(); ShowOrHide(); _watcher.Start(); };
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceWindow);
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+
+        _watcher.Changed += seen => Dispatcher.BeginInvoke(() => { _seen = seen; Sync(); ShowOrHide(); });
+        _watcher.AskedElsewhere += spot => Dispatcher.BeginInvoke(() => { if (_settings.FollowMouse && !_dragging && _menu is null && _launcher is null) GoTo(spot); });
+        _watcher.Tick += () => Dispatcher.BeginInvoke(OnTick);
+    }
+
+    // ---- Window ----
+
+    private void OnSource(object? sender, EventArgs e)
+    {
+        _hwnd = new WindowInteropHelper(this).Handle;
+        Native.MakeTool(_hwnd, neverActive: true);
+        _taskbarCreated = Native.RegisterMessage("TaskbarCreated");
+        HwndSource.FromHwnd(_hwnd).AddHook((nint _, int message, nint _, nint _, ref bool handled) =>
+        {
+            if (message == Native.WmMouseActivate) { handled = true; return Native.MaNoActivate; }
+            if (message == _taskbarCreated) { _reserved = false; Dispatcher.BeginInvoke(PlaceWindow); } // Explorer started again and forgot us
+            return 0;
+        });
+        PlaceWindow();
+        ApplyTaskbar();
+    }
+
+    private void OnDisplayChanged(object? sender, EventArgs e) => Dispatcher.BeginInvoke(PlaceWindow);
+
+    private System.Drawing.Point _on; // a point on the screen it is on; the main one starts at 0,0
+
+    private void GoTo(Spot spot)
+    {
+        _view.Rise(false);
+        _view.Settle();
+        _on = new(spot.X, spot.Y);
+        PlaceWindow();
+        _engaged = true;
+        ShowOrHide();
+        Consider(900);
+    }
+
+    private void PlaceWindow()
+    {
+        if (_hwnd == 0 || _gone) return;
+        var screen = System.Windows.Forms.Screen.FromPoint(_on);
+        var (all, work) = (screen.Bounds, screen.WorkingArea);
+        _screen = new Box { Left = all.Left, Top = all.Top, Right = all.Right, Bottom = all.Bottom };
+        _scale = Native.ScaleAt(all.Left + all.Width / 2, all.Top + all.Height / 2);
+        _view.WidestBar = all.Width / _scale - 40;
+
+        var bottom = work.Bottom;
+        if (_settings.When() == ShowWhen.Always)
+        {
+            bottom = Native.Reserve(_hwnd, _screen, (int)Math.Ceiling((_view.RestHeight + 4) * _scale), first: !_reserved);
+            _reserved = true;
+        }
+        else if (_reserved)
+        {
+            Native.Unreserve(_hwnd);
+            _reserved = false;
+            bottom = System.Windows.Forms.Screen.FromPoint(_on).WorkingArea.Bottom;
+        }
+        var height = (int)Math.Ceiling(_view.NeededHeight * _scale);
+        Native.Place(_hwnd, all.Left, bottom - height, all.Width, height);
+        _bottom = bottom;
+        LoadPictures();
+        TellWatcher();
+    }
+
+    private int _bottom;
+
+    private void TellWatcher()
+    {
+        var half = (int)(_view.RestWidth * _scale / 2);
+        var middle = (_screen.Left + _screen.Right) / 2;
+        _watcher.DockIsAt(new Box { Left = middle - half, Right = middle + half, Top = _bottom - (int)(_view.RestHeight * _scale), Bottom = _bottom }, _screen);
+    }
+
+    private void OnTick()
+    {
+        if (_gone) return;
+        if (_settings.HideTaskbar) Native.ShowTaskbars(false); // Windows brings it back by itself at times
+        if (_menu is null && _launcher is null && !_outOfSight) Native.Raise(_hwnd);
+        if (_engaged && !_hover.IsEnabled && !_pressing && !MouseHere) // it left without a word, as after a drag from another app
+        {
+            _view.MouseAt(null);
+            Consider(200);
+        }
+    }
+
+    // ---- When it shows ----
+
+    /// <summary>Asks Windows itself: WPF does not notice where the mouse goes during a drag from another app.</summary>
+    private bool MouseHere => Native.GetCursorPos(out var mouse) && Native.WindowFromPoint(mouse) == _hwnd;
+
+    private void Consider(int milliseconds)
+    {
+        _hover.Stop();
+        _hover.Interval = TimeSpan.FromMilliseconds(milliseconds);
+        _hover.Start();
+    }
+
+    private void ShowOrHide()
+    {
+        if (_hwnd == 0 || _gone) return;
+        var busy = _dragging || _gap is not null || _menu is not null || _launcher is not null;
+        // Nothing comes up over a game or a video.
+        var away = _seen.FullScreen && !busy;
+        if (away != _outOfSight)
+        {
+            _outOfSight = away;
+            if (away) { _view.Rise(false); _view.Settle(); }
+            Native.SetVisible(_hwnd, !away);
+        }
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace) File.AppendAllText(trace + ".state", $"{DateTime.Now:ss.fff} covered {_seen.Covered} full {_seen.FullScreen} engaged {_engaged} here {MouseHere} drag {_dragging} gap {_gap is not null} menu {_menu is not null} all {_launcher is not null}\n");
+#endif
+        _view.Rise(!away && (busy || _engaged || _settings.When() switch { ShowWhen.Always => true, ShowWhen.Uncovered => !_seen.Covered, _ => false }));
+    }
+
+    // ---- Settings ----
+
+    private void ReadSettings()
+    {
+        _look = Look.From(_settings);
+        _view.SetLook(_look);
+        (_view.WantedIcon, _view.Zoom) = (_settings.IconSize, _settings.Zoom);
+    }
+
+    public void SettingsChanged()
+    {
+        _settings.Save();
+        ReadSettings();
+        Sync();
+        PlaceWindow();
+        ApplyTaskbar();
+        ShowOrHide();
+        _view.Wake();
+    }
+
+    private void ApplyTaskbar()
+    {
+        if (_settings.HideTaskbar)
+        {
+            if (_settings.TaskbarDidAutoHide is null)
+            {
+                _settings.TaskbarDidAutoHide = Native.TaskbarAutoHides;
+                _settings.Save();
+            }
+            Native.TaskbarAutoHides = true; // gives its room to other windows
+            Native.ShowTaskbars(false);
+        }
+        else if (_settings.TaskbarDidAutoHide is not null) PutTaskbarBack();
+    }
+
+    public void PutTaskbarBack()
+    {
+        if (_settings.TaskbarDidAutoHide is not { } before) return;
+        Native.ShowTaskbars(true);
+        Native.TaskbarAutoHides = before;
+        _settings.TaskbarDidAutoHide = null;
+        _settings.Save();
+    }
+
+    /// <summary>Before the app closes.</summary>
+    public void LetGo()
+    {
+        _gone = true;
+        _watcher.Dispose();
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+        if (_reserved) Native.Unreserve(_hwnd);
+        PutTaskbarBack();
+    }
+
+    public void OpenSettings()
+    {
+        if (_settingsWindow is not null) { _settingsWindow.Activate(); return; }
+        _settingsWindow = new SettingsWindow(_settings, SettingsChanged);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+        _settingsWindow.Activate();
+    }
+
+    // ---- What is in it ----
+
+    private List<Pin> Pins => _settings.Pins ??= [];
+
+    private Tile TileFor(string key, TileKind kind, string id = "", string name = "")
+    {
+        if (_tiles.TryGetValue(key, out var known)) return known;
+        var tile = new Tile { Key = key, Kind = kind, Id = id, Name = name };
+        if (_view.Tiles.Count == 0) tile.Presence.Settle(); // the first ones come up together with the bar
+        _tiles[key] = tile;
+        LoadPicture(tile);
+        if (kind == TileKind.App) _ = FindExe(tile);
+        return tile;
+    }
+
+    private async Task FindExe(Tile tile)
+    {
+        tile.Exe = Apps.Find(tile.Id)?.Exe;
+        if (tile.Exe is not null || tile.Id.StartsWith(Apps.Folder, StringComparison.OrdinalIgnoreCase)) return;
+        // A shortcut has to be read first; its open windows are found after that.
+        tile.Exe = await Apps.Run(() => Apps.TargetOf(tile.Id));
+        if (tile.Exe is not null && _view.Tiles.Contains(tile)) Sync();
+    }
+
+    private static string KeyOf(string id) => "app:" + id.ToLowerInvariant();
+
+
+    /// <summary>Makes the tiles match the settings and the open windows.</summary>
+    private void Sync()
+    {
+        if (_dragging || _gone) return;
+        var apps = Pins.Where(p => p.IsApp).Select(p => { var t = TileFor(KeyOf(p.Id), TileKind.App, p.Id, p.Name); t.Pinned = true; return t; }).ToList();
+        var counts = _tiles.Values.ToDictionary(t => t, t => t.Windows.Count);
+        foreach (var t in _tiles.Values) t.Windows = [];
+
+        var open = new List<Tile>();
+        // Oldest first, so that new apps appear at the end.
+        foreach (var window in _seen.Windows.Reverse())
+        {
+            var tile = apps.Concat(open).FirstOrDefault(t => IsOf(window, t));
+            if (tile is null)
+            {
+                if (!_settings.ShowOpenApps || Identify(window) is not var (id, name)) continue;
+                tile = TileFor(KeyOf(id), TileKind.App, id, name);
+                tile.Pinned = false;
+                tile.Exe ??= window.Exe;
+                open.Add(tile);
+            }
+            tile.Windows.Insert(0, window); // the one in front first
+        }
+        // Open apps stay in the order in which they came.
+        var places = _view.Tiles.ToList();
+        open = open.OrderBy(t => places.IndexOf(t) is >= 0 and var i ? i : int.MaxValue).ToList();
+
+        foreach (var tile in apps.Concat(open))
+        {
+            tile.Lit.Target = tile.Windows.Count > 0 ? 1 : 0;
+            tile.Front.Target = tile.Windows.Any(w => w.Handle == _seen.Front) ? 1 : 0;
+            if (tile.HopsLeft > 0 && tile.Windows.Count > counts.GetValueOrDefault(tile)) _view.Land(tile); // it has opened
+        }
+
+        var order = new List<Tile> { TileFor("launcher", TileKind.Launcher, name: "All apps") };
+        order.AddRange(apps);
+        if (open.Count > 0) { order.Add(TileFor("line:open", TileKind.Line)); order.AddRange(open); }
+        order.Add(TileFor("line:files", TileKind.Line));
+        order.AddRange(Pins.Where(p => !p.IsApp).Select(p => { var t = TileFor(KeyOf(p.Id), TileKind.File, p.Id, p.Name); t.Pinned = true; return t; }));
+        order.Add(TileFor("bin", TileKind.Bin, name: "Recycle Bin"));
+        if (_binFull != _seen.BinFull) { _binFull = _seen.BinFull; LoadPicture(_tiles["bin"]); }
+
+        if (!order.SequenceEqual(_view.Tiles.Where(t => t is { Leaving: false, Kind: not TileKind.Gap })))
+        {
+            _view.Arrange(order);
+            foreach (var old in _tiles.Where(t => !_view.Tiles.Contains(t.Value)).ToList()) _tiles.Remove(old.Key);
+            TellWatcher();
+        }
+        _view.Wake();
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace)
+        {
+            var x = ActualWidth / 2 - _view.RestWidth / 2;
+            File.WriteAllLines(trace + ".tiles", order.Select(t => { var w = (t.Kind == TileKind.Line ? 0.34 : 1.16) * _view.Icon; x += w; return $"{(int)(x - w / 2 + _view.Icon * 0.13)}|{t.Kind}|{t.Pinned}|{t.Windows.Count}|{t.Name}"; }));
+        }
+#endif
+    }
+
+    private bool _binFull;
+
+    private static bool Same(string? a, string? b) => a is not null && a.Equals(b, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsOf(OpenWindow window, Tile tile)
+    {
+        var id = tile.Id.StartsWith(Apps.Folder, StringComparison.OrdinalIgnoreCase) ? tile.Id[Apps.Folder.Length..] : null;
+        if (window.AppId is { } appId)
+        {
+            if (Same(appId, id)) return true;
+            if (Apps.FindAppId(appId) is not null) return false; // it says it is another app, such as a web app in a browser
+        }
+        if (Same(window.Exe, tile.Exe) || Same(window.Exe, tile.Id)) return true;
+        // Some apps start through an updater, so only the name is the same.
+        return tile.Exe is not null && Same(Path.GetFileName(tile.Exe), "Update.exe") && Same(window.ExeName, tile.Name);
+    }
+
+    /// <summary>The installed app a window belongs to, or else its exe.</summary>
+    internal static (string Id, string Name)? Identify(OpenWindow window)
+    {
+        if (window.AppId is { } appId && Apps.FindAppId(appId) is { } packaged) return (packaged.Id, packaged.Name);
+        if (window.Exe is null) return null;
+        var same = Apps.Known.Where(a => Same(a.Exe, window.Exe)).ToList();
+        if ((same.FirstOrDefault(a => Same(a.Name, window.ExeName)) ?? same.FirstOrDefault()
+            ?? Apps.Known.FirstOrDefault(a => Same(Path.GetFileName(a.Exe), "Update.exe") && Same(a.Name, window.ExeName))) is { } app) return (app.Id, app.Name);
+        return (window.Exe, window.ExeName ?? Path.GetFileNameWithoutExtension(window.Exe));
+    }
+
+    // ---- Pictures ----
+
+    private void LoadPictures()
+    {
+        // Twice the size at rest: exactly halved it stays sharp, and it is large enough for the largest zoom.
+        var pixels = (int)Math.Round(_view.WantedIcon * _scale) * 2;
+        if (pixels == _picturePixels) return;
+        _picturePixels = pixels;
+        foreach (var tile in _view.Tiles) LoadPicture(tile);
+    }
+
+    private async void LoadPicture(Tile tile)
+    {
+        if (tile.Kind == TileKind.Launcher) { _view.PaintLauncher(tile); return; }
+        if (tile.Kind == TileKind.Line) return;
+        if (tile.Shown is null) _view.Paint(tile, null);
+        if (_picturePixels == 0) return;
+        var picture = tile.Kind == TileKind.Bin ? await Apps.BinPictureAsync(_binFull, _picturePixels) : await Apps.PictureAsync(tile.Id, _picturePixels, tile.Kind == TileKind.App);
+        if (picture is null || _gone) return;
+        tile.Shown = picture;
+        _view.Paint(tile, picture);
+        _view.Wake();
+    }
+
+    // ---- Click and drag ----
+
+    private Tile? _pressed;
+    private Point _pressedAt;
+    private bool _pressing, _dragging;
+
+    private void OnDown(object sender, MouseButtonEventArgs e)
+    {
+        _pressedAt = e.GetPosition(_view);
+        _pressed = _view.TileAt(_pressedAt.X);
+        if (_pressed is null) return;
+        _pressing = true;
+        _pressed.Press.Target = 1;
+        _view.Wake();
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnMove(object sender, MouseEventArgs e)
+    {
+        var at = e.GetPosition(_view);
+        if (_dragging) { DragTo(at); return; }
+        if (_pressing && _pressed is { CanMove: true } && (at - _pressedAt).Length > 7)
+        {
+            _dragging = true;
+            _pressed.Press.Target = 0;
+            _view.DragStart(_pressed, at);
+            return;
+        }
+        if (!_pressing) _view.MouseAt(at);
+    }
+
+    /// <summary>The others make room. Apps stay left of the line and files right of it.</summary>
+    private void DragTo(Point at)
+    {
+        _view.DragTo(at);
+        if (_view.DraggedOff || _pressed is null) return;
+        var others = _view.Tiles.Where(t => t != _pressed && !t.Leaving).ToList();
+        var (from, to) = PartFor(others, _pressed.Kind == TileKind.App, _pressed.Pinned);
+        var index = from;
+        while (index < to && at.X > others[index].Middle) index++;
+        if (_view.Tiles.Where(t => !t.Leaving).ToList().IndexOf(_pressed) == index) return;
+        others.Insert(index, _pressed);
+        _view.Arrange(others);
+    }
+
+    private static (int From, int To) PartFor(List<Tile> tiles, bool app, bool pinned)
+    {
+        if (!app) return (tiles.FindIndex(t => t.Key == "line:files") + 1, tiles.Count - 1);
+        var end = tiles.FindIndex(t => t.Kind == TileKind.Line);
+        return (1, pinned ? end : tiles.FindIndex(t => t.Key == "line:files")); // an open app can be moved among the kept ones, which keeps it
+    }
+
+    private void OnUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!_pressing) return;
+        var tile = _pressed!;
+        tile.Press.Target = 0;
+        if (_dragging) FinishDrag(_view.DraggedOff);
+        else if (_view.TileAt(e.GetPosition(_view).X) == tile && MouseHere) Click(tile);
+        _pressing = false;
+        ReleaseMouseCapture();
+        _view.MouseAt(MouseHere ? e.GetPosition(_view) : null);
+        Consider(420);
+        e.Handled = true;
+    }
+
+    private void FinishDrag(bool off)
+    {
+        var tile = _pressed!;
+        _dragging = false;
+        // An open app that is not kept has nothing to be removed from.
+        var remove = off && tile.Pinned;
+        _view.DragEnd(remove);
+        if (remove) { Pins.RemoveAll(p => Same(p.Id, tile.Id)); Apps.Forget(tile.Id); }
+        else SaveOrder(tile);
+        _settings.Save();
+        Sync();
+    }
+
+    private void SaveOrder(Tile moved)
+    {
+        var tiles = _view.Tiles.Where(t => !t.Leaving).ToList();
+        if (moved is { Kind: TileKind.App, Pinned: false })
+        {
+            var line = tiles.FindIndex(t => t.Kind == TileKind.Line);
+            if (tiles.IndexOf(moved) > line) return;
+            Pins.Add(new(moved.Id, moved.Name, true));
+            moved.Pinned = true;
+        }
+        _settings.Pins = Pins.OrderBy(p => tiles.FindIndex(t => t.Pinned && Same(t.Id, p.Id))).ToList();
+    }
+
+    private void Click(Tile tile)
+    {
+        switch (tile.Kind)
+        {
+            case TileKind.Launcher: OpenLauncher(); break;
+            case TileKind.Bin: _view.Hop(tile, 1); Open(tile, "shell:RecycleBinFolder"); break;
+            case TileKind.File: _view.Hop(tile, 1); Open(tile, tile.Id); break;
+            case TileKind.App when tile.Windows.Count == 0 || Keyboard.Modifiers == ModifierKeys.Shift: Start(tile); break;
+            case TileKind.App:
+                // In front already: the next window of the same app, or away with the only one.
+                if (tile.Windows.All(w => w.Handle != _seen.Front) || Native.IsIconic(_seen.Front)) Native.BringForward(tile.Windows[0].Handle);
+                else if (tile.Windows.Count > 1) Native.BringForward(tile.Windows[^1].Handle);
+                else Native.Minimise(_seen.Front);
+                break;
+        }
+    }
+
+    private void Start(Tile tile) { _view.Hop(tile, 10); Open(tile, tile.Id); }
+
+    private async void Open(Tile tile, string id, IReadOnlyList<string>? files = null)
+    {
+        if (await Apps.OpenAsync(id, files) is not { } problem) return;
+        _view.Land(tile);
+        MessageBox.Show(problem, $"Could not open {tile.Name}", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    // ---- Menu, all apps ----
+
+    private void OpenMenu(Tile? tile)
+    {
+        if (_dragging || !_view.Risen) return;
+        var rows = new List<MenuRow?>();
+        if (tile is { Kind: TileKind.App })
+        {
+            foreach (var w in tile.Windows.Take(10)) rows.Add(new(w.Title, "\uE737", () => Native.BringForward(w.Handle)));
+            if (tile.Windows.Count > 0) rows.Add(null);
+            rows.Add(new(tile.Windows.Count > 0 ? "Open another" : "Open", "\uE8A7", () => Start(tile)));
+            if (tile.Pinned) rows.Add(new("Remove from Dock", "\uE77A", () => Unpin(tile.Id)));
+            else rows.Add(new("Keep in Dock", "\uE718", () => Pin(new(tile.Id, tile.Name, true))));
+            if (Path.IsPathRooted(tile.Exe ?? "") && File.Exists(tile.Exe)) rows.Add(new("Show in folder", "\uE838", () => Apps.ShowInFolder(tile.Exe!)));
+            if (tile.Windows.Count > 0) rows.Add(new(tile.Windows.Count > 1 ? $"Close {tile.Windows.Count} windows" : "Close", "\uE711", () => { foreach (var w in tile.Windows.ToList()) Native.AskToClose(w.Handle); }));
+        }
+        else if (tile is { Kind: TileKind.File })
+        {
+            rows.Add(new("Open", "\uE8A7", () => Click(tile)));
+            rows.Add(new("Show in folder", "\uE838", () => Apps.ShowInFolder(tile.Id)));
+            rows.Add(new("Remove from Dock", "\uE77A", () => Unpin(tile.Id)));
+        }
+        else if (tile is { Kind: TileKind.Bin })
+        {
+            rows.Add(new("Open", "\uE8A7", () => Click(tile)));
+            if (_seen.BinFull) rows.Add(new("Empty Recycle Bin…", "\uE74D", () => _ = Apps.Run(() => { Native.EmptyBin(); return 0; })));
+        }
+        else
+        {
+            rows.Add(new("Add an app…", "\uE710", OpenLauncher));
+            rows.Add(new("Add a folder…", "\uE8F4", AddFolder));
+            rows.Add(null);
+            rows.Add(new("Exit", "\uE7E8", () => Application.Current.Shutdown()));
+        }
+        if (tile is null or { Kind: TileKind.Launcher or TileKind.Bin }) rows.Insert(tile is null ? 3 : rows.Count, new("Dock settings…", "\uE713", OpenSettings));
+
+        _view.Held = true;
+        _view.Wake();
+        var at = tile is null ? new Point(Mouse.GetPosition(_view).X, _view.BarTop - 8) : _view.TopOf(tile);
+        _menu = new MenuWindow(rows, _look);
+        _menu.Closed += (_, _) =>
+        {
+            _menu = null;
+            _view.Held = false;
+            _view.MouseAt(MouseHere ? Mouse.GetPosition(_view) : null);
+            Consider(420);
+        };
+        _menu.ShowAbove(_view.PointToScreen(at), _screen);
+    }
+
+    private void AddFolder()
+    {
+        var ask = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for the Dock" };
+        if (ask.ShowDialog() == true) Pin(new(ask.FolderName, Path.GetFileName(ask.FolderName) is { Length: > 0 } name ? name : ask.FolderName, false));
+    }
+
+    public void OpenLauncher()
+    {
+        if (_launcher is not null) { _launcher.Leave(); return; }
+        _launcher = new LauncherWindow(_look, id => Pins.Any(p => Same(p.Id, id)), app => { if (Pins.Any(p => Same(p.Id, app.Id))) Unpin(app.Id); else Pin(new(app.Id, app.Name, true)); });
+        _launcher.Closed += (_, _) => { _launcher = null; _view.Held = false; Consider(300); ShowOrHide(); };
+        _view.MouseAt(null);
+        _view.Held = true; // the icons stay small under the sheet
+        ShowOrHide();
+        _launcher.ShowAbove(_screen, _bottom - (int)(_view.RestHeight * _scale));
+    }
+
+    private void Pin(Pin pin, int at = -1)
+    {
+        if (Pins.Any(p => Same(p.Id, pin.Id))) return;
+        if (at < 0) Pins.Add(pin); else Pins.Insert(Math.Min(at, Pins.Count), pin);
+        _settings.Save();
+        Sync();
+    }
+
+    private void Unpin(string id)
+    {
+        Pins.RemoveAll(p => Same(p.Id, id));
+        Apps.Forget(id);
+        _settings.Save();
+        Sync();
+    }
+
+    // ---- Things dropped on it ----
+
+    private Tile? _gap;
+
+    private void RemoveGap()
+    {
+        if (_gap is not { } gap) return;
+        _gap = null;
+        gap.Leaving = true;
+        gap.Presence.Target = 0;
+        _view.Wake();
+        ShowOrHide();
+    }
+
+    private static string[] FilesIn(DragEventArgs e) => e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] files ? files : [];
+
+    /// <summary>What letting go here would do: put files in the bin, open them with an app, or add them.</summary>
+    private (string Kind, Tile? On) DropMeans(DragEventArgs e, string[] files)
+    {
+        if (e.Data.GetDataPresent(AppFormat)) return ("add", null);
+        if (files.Length == 0) return ("", null);
+        var on = _view.TileAt(e.GetPosition(_view).X);
+        if (on is { Kind: TileKind.Bin }) return ("bin", on);
+        var documents = files.All(f => !Apps.IsProgram(f));
+        if (documents && on is { Kind: TileKind.App }) return on.Exe is not null && File.Exists(on.Exe) ? ("open", on) : ("", null);
+        return ("add", null);
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        _hover.Stop();
+        _engaged = true;
+        var files = FilesIn(e);
+        var (kind, _) = DropMeans(e, files);
+        e.Effects = kind switch { "bin" => e.AllowedEffects & DragDropEffects.Move, "open" or "add" => e.AllowedEffects & (DragDropEffects.Copy | DragDropEffects.Link), _ => DragDropEffects.None };
+        if (kind == "add") ShowGap(e.GetPosition(_view).X, files.Length == 0 || files.Any(Apps.IsProgram)); else RemoveGap();
+        ShowOrHide();
+    }
+
+    private void ShowGap(double x, bool app)
+    {
+        var others = _view.Tiles.Where(t => t.Kind != TileKind.Gap && !t.Leaving).ToList();
+        var (from, to) = PartFor(others, app, pinned: true);
+        var index = from;
+        while (index < to && x > others[index].Middle) index++;
+        if (_gap is not null && _view.Tiles.Where(t => !t.Leaving).ToList().IndexOf(_gap) == index) return;
+        _gap ??= new Tile { Key = "gap", Kind = TileKind.Gap };
+        others.Insert(index, _gap);
+        _view.Arrange(others);
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        var files = FilesIn(e);
+        var (kind, on) = DropMeans(e, files);
+        var app = e.Data.GetDataPresent(AppFormat) ? e.Data.GetData(AppFormat) as string : null;
+        // Counted before the gap closes: how many kept things of the same sort are in front of it.
+        var place = _gap is null ? -1 : _view.Tiles.TakeWhile(t => t != _gap).Count(t => t.Pinned && !t.Leaving && t.Kind == (app is not null || files.Any(Apps.IsProgram) ? TileKind.App : TileKind.File));
+        RemoveGap();
+        Consider(900);
+        if (kind == "bin") { e.Effects = DragDropEffects.Move; await Apps.Run(() => { Native.Recycle(files); return 0; }); return; }
+        if (kind == "open") { _view.Hop(on!, 1); Open(on!, on!.Exe!, files); return; }
+        if (kind != "add") return;
+        e.Effects = DragDropEffects.Copy;
+        List<Pin> pins;
+        if (app is not null) pins = Apps.Find(app) is { } known ? [new(known.Id, known.Name, true)] : [];
+        else
+        {
+            try { pins = await Apps.Run(() => files.Take(20).Select(Apps.PinFor).ToList()); }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { MessageBox.Show(x.Message, "Could not add this to the Dock"); return; }
+        }
+        // The place counts only its own sort; the list holds both.
+        foreach (var pin in Enumerable.Reverse(pins))
+        {
+            var same = Pins.Where(p => p.IsApp == pin.IsApp).ToList();
+            Pin(pin, place < 0 || place >= same.Count ? -1 : Pins.IndexOf(same[place]));
+        }
+    }
+}

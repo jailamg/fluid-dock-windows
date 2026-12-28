@@ -1,0 +1,131 @@
+<Window x:Class="FluidDock.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Fluid Dock settings" Width="740" Height="620" MinWidth="660" MinHeight="420" Icon="app.ico"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" Background="#0C0C0E" Foreground="{StaticResource Text}" UseLayoutRounding="True">
+    <Window.Resources>
+        <Style x:Key="PageTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="24"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,4"/>
+        </Style>
+        <Style x:Key="Help" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="19"/>
+        </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="Group" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource Raised}"/><Setter Property="CornerRadius" Value="18"/><Setter Property="Padding" Value="18,15"/><Setter Property="Margin" Value="0,0,0,10"/>
+        </Style>
+        <Style x:Key="Swatch" TargetType="RadioButton">
+            <Setter Property="Width" Value="42"/><Setter Property="Height" Value="42"/><Setter Property="Margin" Value="0,0,7,7"/><Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
+            <Setter Property="Template"><Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Grid Background="Transparent">
+                        <Ellipse x:Name="Ring" Stroke="Transparent" StrokeThickness="2"/>
+                        <Ellipse Fill="{TemplateBinding Background}" Stroke="#4A4A50" StrokeThickness="1" Margin="5"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="#55555A"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Ring" Property="Stroke" Value="{StaticResource Blue}"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value></Setter>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <DockPanel Margin="14,18,0,18">
+            <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Help}" FontSize="12" Margin="12,0,8,0" Text="Changes are saved as you make them."/>
+            <Grid VerticalAlignment="Top">
+                <Border Background="{StaticResource RaisedHover}" CornerRadius="16" Height="38" VerticalAlignment="Top"><Border.RenderTransform><TranslateTransform x:Name="PageMove"/></Border.RenderTransform></Border>
+                <StackPanel x:Name="Pages">
+                    <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE75A;" Content="Dock" Checked="Page_Checked"/>
+                    <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE790;" Content="Look" Checked="Page_Checked"/>
+                    <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE713;" Content="General" Checked="Page_Checked"/>
+                </StackPanel>
+            </Grid>
+        </DockPanel>
+        <Grid x:Name="PageHost" Grid.Column="1" ClipToBounds="True">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                <StackPanel Margin="24,20">
+                    <TextBlock Text="Dock" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="Drag icons to change their order, or up and off to remove them. Drop apps, files and folders on the dock to add them." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Icon size" Style="{StaticResource Heading}" Margin="0,0,0,2"/>
+                            <Slider x:Name="SizeSlider" Minimum="32" Maximum="80" SmallChange="2" LargeChange="6" AutomationProperties.Name="Icon size"/>
+                            <TextBlock Text="Zoom under the mouse" Style="{StaticResource Heading}" Margin="0,12,0,2"/>
+                            <Slider x:Name="ZoomSlider" Minimum="1" Maximum="2" SmallChange="0.05" LargeChange="0.2" AutomationProperties.Name="Zoom under the mouse"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Show the dock" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="ShowChoices"/>
+                            <TextBlock x:Name="ShowHelp" Style="{StaticResource Help}" Margin="0,9,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Open apps that are not kept in the dock" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="OpenChoices"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="More than one screen" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="ScreenChoices"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="To move it, hold the mouse at the bottom middle of another screen."/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Windows taskbar" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="TaskbarChoices"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="Hiding also hides the clock and the icons beside it. The taskbar comes back when you close Fluid Dock. The Windows key keeps working."/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+                <StackPanel Margin="24,20">
+                    <TextBlock Text="Look" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="The dock changes as you choose." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Colour" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="ColourChoices" Margin="-5,0,0,0"/>
+                            <Button Style="{StaticResource Chip}" Content="Choose your own colour…" HorizontalAlignment="Left" Margin="0,3,0,0" Click="OwnColour_Click"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel><TextBlock Text="Shape" Style="{StaticResource Heading}"/><WrapPanel x:Name="ShapeChoices"/></StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel><TextBlock Text="Finish" Style="{StaticResource Heading}"/><WrapPanel x:Name="FinishChoices"/></StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+                <StackPanel Margin="24,20">
+                    <TextBlock Text="General" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="How the app runs on this PC." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Start with Windows" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="StartupChoices"/>
+                            <TextBlock x:Name="StartupStatus" Style="{StaticResource Help}" Margin="0,9,0,0" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock x:Name="AboutName" Style="{StaticResource Heading}" Margin="0,0,0,3"/>
+                            <TextBlock x:Name="AboutDeveloper" Style="{StaticResource Help}"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

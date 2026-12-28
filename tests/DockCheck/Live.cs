@@ -1,0 +1,283 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using FluidDock;
+
+/// <summary>
+/// Runs the real app with its own settings and uses the real mouse for a few seconds. It waits until nobody uses the PC,
+/// stops as soon as somebody does, and never presses a button unless the window under the mouse is the dock's own.
+/// </summary>
+static class Live
+{
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
+    [DllImport("user32.dll")] static extern nint WindowFromPoint(Spot p);
+    [StructLayout(LayoutKind.Sequential)] struct Last { public int Size; public uint Time; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref Last info);
+
+    static Process _app = null!;
+    static Spot _at;
+    static string _folder = "";
+
+    static double Idle() { var l = new Last { Size = 8 }; GetLastInputInfo(ref l); return (Environment.TickCount - (int)l.Time) / 1000.0; }
+
+    sealed class Interrupted : Exception;
+
+    static void Move(int x, int y, int ms = 200)
+    {
+        Native.GetCursorPos(out var from);
+        if (_at.X != 0 && (Math.Abs(from.X - _at.X) > 3 || Math.Abs(from.Y - _at.Y) > 3)) throw new Interrupted();
+        for (var t = 0; t <= ms; t += 8)
+        {
+            var f = ms == 0 ? 1 : (double)t / ms;
+            SetCursorPos((int)(from.X + (x - from.X) * f), (int)(from.Y + (y - from.Y) * f));
+            Thread.Sleep(8);
+        }
+        SetCursorPos(x, y);
+        _at = new Spot { X = x, Y = y };
+    }
+
+    static bool Ours() { Native.GetCursorPos(out var p); Native.GetWindowThreadProcessId(WindowFromPoint(p), out var id); return id == _app.Id; }
+
+    static bool Press(bool right = false)
+    {
+        if (!Ours()) { Console.WriteLine("FAIL the dock is not under the mouse; nothing pressed"); return false; }
+        mouse_event(right ? 8u : 2u, 0, 0, 0, 0); Thread.Sleep(60); mouse_event(right ? 16u : 4u, 0, 0, 0, 0);
+        return true;
+    }
+
+    static void Escape()
+    {
+        Native.GetWindowThreadProcessId(Native.GetForegroundWindow(), out var id);
+        if (id == _app.Id) { keybd_event(0x1B, 0, 0, 0); keybd_event(0x1B, 0, 2, 0); }
+    }
+
+    static void Shoot(string name, int top)
+    {
+        var screen = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        using var picture = new System.Drawing.Bitmap(1300, screen.Height - top);
+        using (var g = System.Drawing.Graphics.FromImage(picture)) g.CopyFromScreen(screen.Left + (screen.Width - 1300) / 2, top, 0, 0, picture.Size);
+        picture.Save(Path.Combine(_folder, name + ".png"));
+    }
+
+    static void Tell(string what, bool ok, object? got = null) { Console.WriteLine($"{(ok ? "ok  " : "FAIL")} {what}{(got is null ? "" : $"  [{got}]")}"); }
+
+    static List<(int X, string Name)> Tiles() => File.ReadAllLines(Path.Combine(_folder, "trace.txt.tiles")).Select(l => l.Split('|', 5)).Select(l => (X: int.Parse(l[0]), Name: l[4])).ToList();
+    static int Find(string name) => Tiles().FirstOrDefault(t => t.Name == name, (X: -1, Name: "")).X;
+    static bool Visible(int x, int y) { Native.GetWindowThreadProcessId(WindowFromPoint(new Spot { X = x, Y = y }), out var id); return id == _app.Id; }
+
+    /// <summary>The mouse away from the dock, until it lies still.</summary>
+    static void Calm(int x, System.Drawing.Rectangle s) { Move(x, s.Top + s.Height / 2, 60); Thread.Sleep(1100); }
+
+    static void Drag(int x, int y, int toX, int toY, string? shot = null)
+    {
+        Move(x, y, 150); Thread.Sleep(350);
+        if (!Ours()) { Tell("the dock is under the mouse", false); return; }
+        mouse_event(2, 0, 0, 0, 0);
+        try { Thread.Sleep(60); Move(x + 15, y - 5, 60); Move(toX, toY, 350); Thread.Sleep(450); if (shot is not null) Shoot(shot, 1080 - 300); }
+        finally { mouse_event(4, 0, 0, 0, 0); }
+        Thread.Sleep(150);
+        if (shot is not null) Shoot(shot + "-let-go", 1080 - 300);
+        Thread.Sleep(500);
+    }
+
+    sealed class Window1(Thread thread, System.Windows.Forms.Form form) : IDisposable
+    {
+        public nint Handle1 = form.Invoke(() => form.Handle);
+        public void Dispose() { form.Invoke(form.Close); thread.Join(3000); }
+    }
+
+    /// <summary>A window on its own thread; when it has something to give, pressing it starts a drag.</summary>
+    static Window1 Form(System.Drawing.Rectangle at, string title, bool tool, string? gives = null)
+    {
+        System.Windows.Forms.Form form = null!;
+        using var ready = new ManualResetEventSlim();
+        var thread = new Thread(() =>
+        {
+            form = new() { Text = title, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = !tool, TopMost = tool, FormBorderStyle = tool ? System.Windows.Forms.FormBorderStyle.None : System.Windows.Forms.FormBorderStyle.Sizable };
+            if (gives is not null) form.MouseDown += (_, _) => form.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { gives }), System.Windows.Forms.DragDropEffects.All);
+            form.Shown += (_, _) => { form.Activate(); ready.Set(); };
+            System.Windows.Forms.Application.Run(form);
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        ready.Wait(3000);
+        return new Window1(thread, form);
+    }
+
+    static void Drop(string file, int middle, int y, int toX, string? shot)
+    {
+        using var source = Form(new(middle - 60, y - 400, 120, 90), "DockCheck source", true, file);
+        Move(middle, y - 355, 60); Thread.Sleep(250);
+        Native.GetCursorPos(out var p); Native.GetWindowThreadProcessId(WindowFromPoint(p), out var id);
+        if (id != Environment.ProcessId) { Tell("our own window is under the mouse", false); return; }
+        mouse_event(2, 0, 0, 0, 0);
+        try
+        {
+            Thread.Sleep(80); Move(middle + 10, y - 330, 80); Move(toX, y, 400); Thread.Sleep(600); Move(toX + 2, y, 30); Thread.Sleep(200);
+            if (shot is not null) Shoot(shot, 1080 - 300);
+            if (!Ours()) { keybd_event(0x1B, 0, 0, 0); keybd_event(0x1B, 0, 2, 0); Tell("the dock is under the dragged file", false); }
+        }
+        finally { mouse_event(4, 0, 0, 0, 0); }
+        Thread.Sleep(400);
+    }
+
+    static Process Start(string exe, string settings)
+    {
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+        start.Environment["DOCK_SETTINGS"] = settings;
+        return Process.Start(start)!;
+    }
+
+    /// <summary>Hides the taskbar and keeps room for the dock, and checks that both are undone. Needs no mouse.</summary>
+    public static void Taskbar(string exe, string folder)
+    {
+        if (Native.TaskbarAutoHides is var before && Process.GetProcessesByName("FluidDock").Length > 0) { Tell("no other dock is running", false); return; }
+        bool Shown() => Native.TopWindows().Where(w => Native.Class(w) is "Shell_TrayWnd" or "Shell_SecondaryTrayWnd").All(Native.IsWindowVisible);
+        int Work() { var w = new System.Drawing.Rectangle(); return System.Windows.Forms.Screen.GetWorkingArea(System.Drawing.Point.Empty) is var a ? (w = a).Bottom : 0; }
+        void Write(Settings s) { Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, "settings.json"), System.Text.Json.JsonSerializer.Serialize(s)); }
+        void Close(Process p) { foreach (var w in Native.TopWindows()) { Native.GetWindowThreadProcessId(w, out var id); if (id == p.Id && Native.Title(w) == "Fluid Dock") Native.AskToClose(w); } if (!p.WaitForExit(5000)) { Tell("it closes when asked", false); p.Kill(); } }
+        var work = Work();
+        try
+        {
+            Write(new Settings { HideTaskbar = true });
+            var app = Start(exe, folder); Thread.Sleep(3000);
+            Tell("the taskbar is hidden", !Shown());
+            Close(app); Thread.Sleep(700);
+            Tell("closing puts it back as it was", Shown() && Native.TaskbarAutoHides == before);
+
+            app = Start(exe, folder); Thread.Sleep(3000);
+            app.Kill(); app.WaitForExit(); Thread.Sleep(300);
+            var saved = Settings.Parse(File.ReadAllText(Path.Combine(folder, "settings.json")));
+            saved.HideTaskbar = false; saved.Show = "Always"; Write(saved);
+            app = Start(exe, folder); Thread.Sleep(3000);
+            Tell("after a crash the next start puts it back", Shown() && Native.TaskbarAutoHides == before);
+            Tell("Always keeps room for the dock", Work() < work - 60, $"{work} to {Work()}");
+            Close(app); Thread.Sleep(900);
+            Tell("and gives it back", Work() == work, Work());
+        }
+        finally { Native.ShowTaskbars(true); if (Native.TaskbarAutoHides != before) Native.TaskbarAutoHides = before; }
+    }
+
+    /// <summary>Sinks under a window and comes back. Needs no mouse.</summary>
+    public static void Cover(string exe, string folder)
+    {
+        _folder = folder;
+        Environment.SetEnvironmentVariable("DOCK_TRACE", Path.Combine(folder, "trace.txt"));
+        _app = Start(exe, folder);
+        try
+        {
+            Thread.Sleep(2500);
+            var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            int x = s.Left + s.Width / 2, y = s.Bottom - 40;
+            Tell("shown on an empty desktop", Visible(x, y));
+            using (Form(new(x - 250, s.Bottom - 260, 500, 250), "DockCheck window", false)) { Thread.Sleep(1500); Tell("sinks under a window", !Visible(x, y)); }
+            Thread.Sleep(1300);
+            Tell("comes back", Visible(x, y));
+        }
+        finally { _app.Kill(); }
+    }
+
+    /// <summary>Opens a Store app the way a click does, and starts and closes the released exe.</summary>
+    public static void Open(string exe)
+    {
+        const string calculator = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        List<nint> Calculators() => Native.TopWindows().Where(w => Native.BelongsInDock(w) && string.Equals(Native.AppIdOf(w), calculator, StringComparison.OrdinalIgnoreCase)).ToList();
+        var before = Calculators();
+        var problem = Apps.OpenAsync(Apps.Folder + calculator).Result;
+        var opened = new List<nint>();
+        for (var i = 0; i < 60 && opened.Count == 0; i++) { Thread.Sleep(100); opened = Calculators().Except(before).ToList(); }
+        Tell("a Store app opens by its id", problem is null && opened.Count > 0, problem);
+        opened.ForEach(Native.AskToClose);
+
+        var app = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })!;
+        Thread.Sleep(5000);
+        var ours = Native.TopWindows().Where(w => { Native.GetWindowThreadProcessId(w, out var id); return id == app.Id && Native.Title(w) == "Fluid Dock"; }).ToList();
+        Tell("the released exe shows the dock", !app.HasExited && ours.Any(Native.IsWindowVisible), $"{app.WorkingSet64 / 1048576} MB");
+        app.Refresh(); var used = app.TotalProcessorTime; Thread.Sleep(5000); app.Refresh();
+        Tell("it is quiet while nothing happens", (app.TotalProcessorTime - used).TotalMilliseconds < 250, $"{(app.TotalProcessorTime - used).TotalMilliseconds / 50:0.0}% of one core");
+        ours.ForEach(Native.AskToClose);
+        if (!app.WaitForExit(5000)) { Tell("it closes", false); app.Kill(); } else Tell("it closes", true);
+    }
+
+    public static void Run(string exe, string folder, int wait)
+    {
+        _folder = folder;
+        Directory.CreateDirectory(folder);
+        for (var i = 0; Idle() < 20; i++) { if (i >= wait) { Console.WriteLine("the PC is in use; not run"); return; } Thread.Sleep(1000); }
+        var start = new ProcessStartInfo(exe) { UseShellExecute = false };
+        start.Environment["DOCK_SETTINGS"] = Path.Combine(folder, "settings");
+        start.Environment["DOCK_TRACE"] = Path.Combine(folder, "trace.txt");
+        Native.GetCursorPos(out var home);
+        var front = Native.GetForegroundWindow();
+        _app = Process.Start(start)!;
+        try
+        {
+            Thread.Sleep(2500);
+            var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            int middle = s.Left + s.Width / 2, bottom = s.Bottom - 1, y = bottom - 32;
+            Console.WriteLine($"screen {s}, idle {Idle():0} s");
+            Calm(middle, s);
+
+            // Order
+            var (from, to) = (Find("Notepad"), Find("Microsoft Edge"));
+            Drag(from, y, to - 12, y);
+            Calm(middle, s);
+            Tell("dragging changes the order", Find("Notepad") < Find("Microsoft Edge"));
+            Drag(Find("Calculator"), y, Find("Calculator"), y - 190, "drag-off");
+            Calm(middle, s);
+            Tell("dragging off removes", Find("Calculator") < 0);
+
+            // Dropping, from a small window of our own
+            var folder1 = Directory.CreateDirectory(Path.Combine(_folder, "Dropped folder")).FullName;
+            Drop(folder1, middle, y, Find("Downloads") + 40, "drop-gap");
+            Calm(middle, s);
+            Tell("a dropped folder is added", Find("Dropped folder") > 0);
+            var junk = Path.Combine(_folder, "DockCheck test - safe to delete.txt");
+            File.WriteAllText(junk, "made by DockCheck");
+            Drop(junk, middle, y, Find("Recycle Bin"), null);
+            Thread.Sleep(900);
+            Tell("a file dropped on the bin leaves its folder", !File.Exists(junk));
+            Calm(middle, s);
+
+            // A window of our own over the dock, and as an app in the dock
+            using (var form = Form(new(middle - 250, s.Bottom - 260, 500, 250), "DockCheck window", false))
+            {
+                Thread.Sleep(1300);
+                Move(middle, s.Bottom - 40, 0); Thread.Sleep(100);
+                Tell("it sinks when a window covers it", !Ours());
+                Move(middle, bottom, 200); Thread.Sleep(900);
+                Tell("the edge calls it over that window", Ours());
+                var tile = Tiles().FirstOrDefault(t => t.Name.Contains("DockCheck"));
+                Tell("an open app appears", tile.Name is not null);
+                if (tile.Name is not null)
+                {
+                    Move(tile.X, bottom, 250); Thread.Sleep(500);
+                    var handle = form.Handle1;
+                    if (Press()) { Thread.Sleep(900); var once = Native.IsIconic(handle); Press(); Thread.Sleep(900); Tell("clicks put it away and bring it back", once != Native.IsIconic(handle), $"{once} then {Native.IsIconic(handle)}"); }
+                }
+            }
+            Calm(middle, s);
+            Tell("it comes back when the window is gone", Visible(middle, s.Bottom - 40));
+
+            // Another screen and back
+            if (System.Windows.Forms.Screen.AllScreens.FirstOrDefault(o => !o.Primary) is { } other)
+            {
+                int ox = other.Bounds.Left + other.Bounds.Width / 2, ob = other.Bounds.Bottom - 1;
+                Move(ox, ob - 200, 0); Move(ox, ob, 150); Thread.Sleep(1300);
+                Tell("it follows to another screen", Ours());
+                Move(middle, bottom - 200, 0); Move(middle, bottom, 150); Thread.Sleep(1300);
+                Tell("and comes back", Ours());
+            }
+        }
+        catch (Interrupted) { Console.WriteLine("the user moved the mouse; stopped"); return; }
+        finally
+        {
+            if (!_app.HasExited) _app.Kill();
+            if (_at.X != 0) SetCursorPos(home.X, home.Y);
+            Native.BringForward(front);
+        }
+        Console.WriteLine($"ok   finished; app {(_app.HasExited && _app.ExitCode != -1 ? "had exit code " + _app.ExitCode : "was running until the end")}");
+    }
+}
