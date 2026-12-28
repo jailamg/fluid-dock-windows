@@ -50,6 +50,15 @@ internal static unsafe partial class Native
     public static void Place(nint hwnd, int x, int y, int width, int height) => SetWindowPos(hwnd, -1, x, y, width, height, 0x10);
     /// <summary>Above the taskbar, which also asks to be on top.</summary>
     public static void Raise(nint hwnd) => SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x10 | 1 | 2);
+    public static void LetMouseThrough(nint hwnd) => SetWindowLongPtr(hwnd, ExStyle, GetWindowLongPtr(hwnd, ExStyle) | 0x20);
+
+    /// <summary>Right behind another window; without a place it stays where it is.</summary>
+    public static void PlaceBehind(nint hwnd, nint front, Box? at)
+    {
+        var b = at ?? default;
+        SetWindowPos(hwnd, front, b.Left, b.Top, b.Right - b.Left, b.Bottom - b.Top, 0x10u | (at is null ? 3u : 0));
+    }
+
     public static void SetVisible(nint hwnd, bool visible) => ShowWindow(hwnd, visible ? 8 : 0);
 
     [LibraryImport("dwmapi.dll")]

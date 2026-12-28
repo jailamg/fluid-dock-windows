@@ -32,6 +32,10 @@ public sealed class Settings
     public string BarShape { get; set; } = "Dock";
     public string BarFinish { get; set; } = "Glass";
 
+    /// <summary>"Auto" goes by the calendar, "Off" has none, and anything else is the name of a theme.</summary>
+    public string Theme { get; set; } = Festivals.Auto;
+    public bool ThemeFigure { get; set; } = true;
+
     public Side Side() => Enum.TryParse<Side>(Position, true, out var side) && Enum.IsDefined(side) ? side : FluidDock.Side.Bottom;
     public ShowWhen When() => Enum.TryParse<ShowWhen>(Show, true, out var when) && Enum.IsDefined(when) ? when : ShowWhen.Uncovered;
 
@@ -66,6 +70,7 @@ public sealed class Settings
         s.BarColour ??= start.BarColour;
         s.BarShape ??= start.BarShape;
         s.BarFinish ??= start.BarFinish;
+        s.Theme ??= start.Theme;
         return s;
     }
 

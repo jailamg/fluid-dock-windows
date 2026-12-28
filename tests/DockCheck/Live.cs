@@ -96,7 +96,7 @@ static class Live
         using var ready = new ManualResetEventSlim();
         var thread = new Thread(() =>
         {
-            form = new() { Text = title, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = !tool, TopMost = tool, FormBorderStyle = tool ? System.Windows.Forms.FormBorderStyle.None : System.Windows.Forms.FormBorderStyle.Sizable };
+            form = new() { Text = title, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = !tool, TopMost = tool, FormBorderStyle = tool || title.Contains("whole") ? System.Windows.Forms.FormBorderStyle.None : System.Windows.Forms.FormBorderStyle.Sizable };
             if (gives is not null) form.MouseDown += (_, _) => form.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { gives }), System.Windows.Forms.DragDropEffects.All);
             form.Shown += (_, _) => { form.Activate(); ready.Set(); };
             System.Windows.Forms.Application.Run(form);
@@ -197,7 +197,8 @@ static class Live
         var ours = Native.TopWindows().Where(w => { Native.GetWindowThreadProcessId(w, out var id); return id == app.Id && Native.Title(w) == "Fluid Dock"; }).ToList();
         Tell("the released exe shows the dock", !app.HasExited && ours.Any(Native.IsWindowVisible), $"{app.WorkingSet64 / 1048576} MB");
         app.Refresh(); var used = app.TotalProcessorTime; Thread.Sleep(5000); app.Refresh();
-        Tell("it is quiet while nothing happens", (app.TotalProcessorTime - used).TotalMilliseconds < 250, $"{(app.TotalProcessorTime - used).TotalMilliseconds / 50:0.0}% of one core");
+        var most = Festivals.On(DateOnly.FromDateTime(DateTime.Now)) is null ? 250 : 1000; // a theme of today moves
+        Tell("it is quiet while nothing happens", (app.TotalProcessorTime - used).TotalMilliseconds < most, $"{(app.TotalProcessorTime - used).TotalMilliseconds / 50:0.0}% of one core");
         ours.ForEach(Native.AskToClose);
         if (!app.WaitForExit(5000)) { Tell("it closes", false); app.Kill(); } else Tell("it closes", true);
     }
@@ -358,6 +359,44 @@ static class Live
             if (_at.X != 0) SetCursorPos(home.X, home.Y);
             Native.BringForward(front);
         }
+    }
+
+    /// <summary>A theme on the screen: behind the dock, open to clicks, gone with the dock, and what it costs. Needs no mouse.</summary>
+    public static void Theme(string exe, string folder, int wait)
+    {
+        _folder = folder;
+        Directory.CreateDirectory(folder);
+        for (var i = 0; Idle() < 20; i++) { if (i >= wait) { Console.WriteLine("the PC is in use; not run"); return; } Thread.Sleep(1000); }
+        var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        foreach (var theme in new[] { "Christmas", "NewYear", "Rain" }.Prepend("Off"))
+        {
+            var settings = Directory.CreateDirectory(Path.Combine(folder, theme)).FullName;
+            File.WriteAllText(Path.Combine(settings, "settings.json"), $$"""{"Theme":"{{theme}}","Show":"Always"}""");
+            _app = Start(exe, settings);
+            try
+            {
+                Thread.Sleep(4500);
+                _app.Refresh(); var used = _app.TotalProcessorTime; Thread.Sleep(4000); _app.Refresh();
+                var cost = (_app.TotalProcessorTime - used).TotalMilliseconds / 40;
+                Tell($"{theme}: runs lightly", !_app.HasExited && cost < 20, $"{cost:0.0}% of one core, {_app.WorkingSet64 / 1048576} MB");
+                var all = Native.TopWindows();
+                int dock = all.FindIndex(w => Mine(w, "Fluid Dock")), decor = all.FindIndex(w => Mine(w, "Fluid Dock theme"));
+                if (theme == "Off") { Tell("no window without a theme", dock >= 0 && decor < 0); continue; }
+                Tell("right behind the dock", dock >= 0 && decor == dock + 1, $"{dock}, {decor}");
+                Shoot(theme, 330);
+                Tell("clicks go through", Enumerable.Range(0, 40).All(i => !Visible(s.Left + s.Width / 2 - 400 + i * 20, s.Bottom - 150 - i % 5 * 12)));
+                if (theme != "Christmas") continue;
+                using (Form(s, "DockCheck whole screen", false)) { Thread.Sleep(1500); Tell("gone over a full screen", !Native.IsWindowVisible(all[decor]) && !Native.IsWindowVisible(all[dock])); }
+                Thread.Sleep(1500);
+                Tell("and back after it", Native.IsWindowVisible(all[decor]) && Native.IsWindowVisible(all[dock]));
+            }
+            finally
+            {
+                foreach (var w in Native.TopWindows().Where(w => Mine(w, "Fluid Dock"))) Native.AskToClose(w);
+                if (!_app.WaitForExit(5000)) { Tell("it closes", false); _app.Kill(); }
+            }
+        }
+        static bool Mine(nint w, string title) { Native.GetWindowThreadProcessId(w, out var id); return id == _app.Id && Native.Title(w) == title; }
     }
 
     public static void Run(string exe, string folder, int wait)

@@ -47,6 +47,18 @@ public partial class SettingsWindow : Window
         Choices(FinishChoices, [("See-through", BarFinish.Glass), ("Solid", BarFinish.Solid), ("Gradient", BarFinish.Gradient)], look.Finish, v => _settings.BarFinish = v.ToString());
         ShowColours();
 
+        void ExplainTheme()
+        {
+            var today = DateOnly.FromDateTime(DateTime.Now);
+            var next = Festivals.Next(today) is { } n ? $" Next: {Festivals.Name(n.Theme)}, from {n.From.ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)}." : "";
+            ThemeHelp.Text = _settings.Theme == Festivals.Auto ? $"Today: {(Festivals.On(today) is { } now ? Festivals.Name(now) : "no festival")}.{next}" : "";
+            ThemeHelp.Visibility = ThemeHelp.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        ExplainTheme();
+        Choices(ThemeChoices, [("By the calendar", Festivals.Auto), ("Off", Festivals.Off), .. Enum.GetValues<Theme>().Select(t => (Festivals.Name(t), t.ToString()))],
+            _settings.Theme, v => { _settings.Theme = v; ExplainTheme(); });
+        Choices(FigureChoices, [("Show", true), ("Hide", false)], _settings.ThemeFigure, v => _settings.ThemeFigure = v);
+
         Choices(StartupChoices, [("On", true), ("Off", false)], Startup.IsOn, v =>
         {
             try { Startup.Set(v); }

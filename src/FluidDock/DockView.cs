@@ -86,6 +86,52 @@ public sealed class DockView : FrameworkElement
         Side.Top => new(1, 0, 0, -1, 0, Depth), Side.Left => new(0, 1, -1, 0, Depth, 0), Side.Right => new(0, 1, 1, 0, 0, 0), _ => Matrix.Identity,
     };
 
+    // ---- For what lies around it (DecorView) ----
+
+    public double BarLeft => _barLeft;
+    public double BarRight => _barRight;
+    /// <summary>The side of the bar towards the middle of the screen, without its waves, and the other one.</summary>
+    public double InnerEdge => _barTop;
+    public double OuterEdge => _barBottom;
+    public double Rising => _rise.Value;
+    public bool Moves => _moving;
+    /// <summary>Where the mouse is along the dock, while it is there.</summary>
+    public double? MouseAlong => _near.Target > 0 ? _mouse.Value : null;
+
+    /// <summary>The upper edge at one place, with its waves and round corners.</summary>
+    public double Surface(double x)
+    {
+        var r = Math.Min(Math.Max(1, _barRight - _barLeft) / 2, (_barBottom - _barTop) * (_shape == BarShape.Round ? 0.5 : 0.31));
+        double from = _barLeft + r, to = _barRight - r;
+        if (x <= from || x >= to)
+        {
+            var out_ = Math.Min(r, x <= from ? from - x : x - to);
+            return _barTop + r - Math.Sqrt(Math.Max(0, r * r - out_ * out_));
+        }
+        var at = (x - from) / Math.Max(0.001, to - from) * (Water.Count - 1);
+        var i = Math.Clamp((int)at, 0, Water.Count - 2);
+        return _barTop - (_water[i] + (_water[i + 1] - _water[i]) * (at - i));
+    }
+
+    /// <summary>What somebody walking along the dock stands on: the edge, or an icon that has grown above it.</summary>
+    public double Ground(double x)
+    {
+        var ground = Surface(x);
+        foreach (var t in Tiles)
+            if (t.Kind is not (TileKind.Line or TileKind.Gap) && t != _dragged && Math.Abs(x - t.Middle) < t.Size * 0.46) ground = Math.Min(ground, t.Bottom - t.Size + 2);
+        return ground;
+    }
+
+    public bool HoppingNear(double x) => Tiles.Any(t => t.Hop is >= 0 and < 0.06 && Math.Abs(t.Middle - x) < Icon * 2.6);
+
+    /// <summary>Something landed on the edge.</summary>
+    public void Ripple(double x, double speed)
+    {
+        if (!Risen) return;
+        _water.Push(PlaceOf(x), 0.022, -speed);
+        Wake();
+    }
+
     // ---- What it shows ----
 
     public List<Tile> Tiles { get; } = [];

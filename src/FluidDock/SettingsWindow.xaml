@@ -42,6 +42,7 @@
                 <StackPanel x:Name="Pages">
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE75A;" Content="Dock" Checked="Page_Checked"/>
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE790;" Content="Look" Checked="Page_Checked"/>
+                    <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE706;" Content="Themes" Checked="Page_Checked"/>
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE713;" Content="General" Checked="Page_Checked"/>
                 </StackPanel>
             </Grid>
@@ -107,6 +108,26 @@
                     </Border>
                     <Border Style="{StaticResource Group}">
                         <StackPanel><TextBlock Text="Finish" Style="{StaticResource Heading}"/><WrapPanel x:Name="FinishChoices"/></StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+                <StackPanel Margin="24,20">
+                    <TextBlock Text="Themes" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="Decorations around the dock for festivals. The mouse goes through them, so they are never in the way of a click." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Theme" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="ThemeChoices"/>
+                            <TextBlock x:Name="ThemeHelp" Style="{StaticResource Help}" Margin="0,9,0,0"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Characters" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="FigureChoices"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="With the dock at the bottom the character walks on it. Bring the mouse close to be greeted."/>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </ScrollViewer>

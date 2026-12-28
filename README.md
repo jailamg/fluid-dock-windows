@@ -18,7 +18,14 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 - **Drop files** on an app to open them with it, or on the Recycle Bin.
 - **Gets out of the way** when a window needs the room; the edge of the screen calls it back. Hold the mouse at the middle of the same edge on another screen to move it there.
 - **Lies on any edge**: bottom, top, left or right.
-- **Settings**: position, icon size, zoom, when it shows, colour, shape, finish, hiding the Windows taskbar, and starting with Windows.
+- **Themes for festivals**: Christmas, New Year, Chinese New Year, Hari Raya, Deepavali, Merdeka and Halloween come by themselves on their days, each with a character that walks on the dock. Rain can be chosen at any time. The mouse goes through all of it.
+- **Settings**: position, theme, icon size, zoom, when it shows, colour, shape, finish, hiding the Windows taskbar, and starting with Windows.
+
+![Christmas and Chinese New Year](docs/themes.png)
+
+Snow piles up on the edge and melts under the mouse. The character greets the mouse, is lifted by icons that grow, and jumps when an app starts nearby.
+While a theme shows it uses about 10 to 15% of one processor core; without one, next to nothing. With Windows' *Animation effects* off it is a still picture.
+The dates of Deepavali are built in until 2035; Hari Raya can differ by a day from the announced one, which the theme covers.
 
 ## Not in this version
 
@@ -30,8 +37,8 @@ and there are no badges with numbers. Files cannot be dropped on Store apps.
 Needs the .NET 10 SDK. `publish.ps1` makes one exe, `dist\FluidDock.exe`, that runs without installing anything.
 Settings are in `%APPDATA%\FluidDock`.
 
-`tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>` and `windows <folder>` run quietly.
-`cover`, `taskbar` and `live` start the real app; `live` uses the mouse for about half a minute, once nobody has used the PC for a while.
+`tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>`, `themes <folder>`, `figures <folder>` and `windows <folder>` run quietly.
+`cover`, `taskbar`, `theme`, `sides`, `menu` and `live` start the real app; the last three use the mouse for up to a minute, once nobody has used the PC for a while.
 
 ## Licence
 

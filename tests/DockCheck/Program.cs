@@ -24,14 +24,17 @@ static class Program
             case "logic": Logic(); break;
             case "apps": ListApps(); break;
             case "files": Files(); break;
+            case "themes": Themes(args[1]); break;
+            case "figures": Cast(args[1]); break;
             case "windows": Windows(args[1]); break;
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
             case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
             case "sides": Live.Sides(args[1], args[2], int.Parse(args[3])); break;
             case "cover": Live.Cover(args[1], args[2]); break;
+            case "theme": Live.Theme(args[1], args[2], int.Parse(args[3])); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -134,8 +137,64 @@ static class Program
         Shot(settings, "settings-dock");
         ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[1]).IsChecked = true;
         Shot(settings, "settings-look");
+        ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[2]).IsChecked = true;
+        Shot(settings, "settings-themes");
         Shot(new MenuWindow([new("Untitled - Notepad", "\uE737", () => { }), null, new("Open another", "\uE8A7", () => { }), new("Remove from Dock", "\uE77A", () => { })], new Look(Look.Parse("#F3C6D3")!.Value, BarShape.Dock, BarFinish.Glass)), "menu-rose");
         app.Shutdown();
+    }
+
+    /// <summary>Every theme at the bottom, and each other edge, after a while of running.</summary>
+    static void Themes(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var apps = Apps.ListAsync().Result;
+        void One(Theme theme, Side side, Color back, string name, bool mouse = false)
+        {
+            var view = View(new(Colors.Black, BarShape.Dock, BarFinish.Glass), apps);
+            var upright = side is Side.Left or Side.Right;
+            var size = upright ? new Size(330, 900) : new Size(1000, 330);
+            view.Side = side; view.Measure(size); view.Arrange(new Rect(size)); view.Settle();
+            var decor = new DecorView(view) { Theme = theme };
+            decor.Measure(size); decor.Arrange(new Rect(size));
+            if (mouse) view.MouseAt(new Point(view.Tiles[5].Middle, view.Depth - 30));
+            for (var i = 0; i < 9 * 30; i++) { view.Advance(1 / 30.0); decor.Advance(1 / 30.0); }
+            view.Draw(); decor.Draw();
+            var visual = new DrawingVisual();
+            using (var c = visual.RenderOpen()) c.DrawRectangle(new SolidColorBrush(back), null, new Rect(size));
+            var picture = new RenderTargetBitmap((int)size.Width, (int)size.Height, 96, 96, PixelFormats.Pbgra32);
+            picture.Render(visual); picture.Render(decor); picture.Render(view);
+            using var to = File.Create(Path.Combine(folder, name + ".png")); var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } }; png.Save(to);
+        }
+        foreach (var theme in Enum.GetValues<Theme>())
+        {
+            One(theme, Side.Bottom, Color.FromRgb(0x2E, 0x4A, 0x74), $"{(int)theme}-bottom");
+            One(theme, Side.Bottom, Color.FromRgb(0xF3, 0xF3, 0xF5), $"{(int)theme}-white", mouse: true);
+            One(theme, Side.Left, Color.FromRgb(0x2E, 0x4A, 0x74), $"{(int)theme}-left");
+            One(theme, Side.Right, Color.FromRgb(0x2E, 0x4A, 0x74), $"{(int)theme}-right");
+            One(theme, Side.Top, Color.FromRgb(0x2E, 0x4A, 0x74), $"{(int)theme}-top");
+        }
+    }
+
+    /// <summary>All characters: standing, greeting, and as small as they are in the dock.</summary>
+    static void Cast(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var visual = new DrawingVisual();
+        using (var c = visual.RenderOpen())
+        {
+            c.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x3C, 0x5A, 0x86)), null, new Rect(0, 0, 1600, 520));
+            var i = 0;
+            foreach (var figure in Enum.GetValues<Figure>())
+            {
+                void At(double x, double y, double size, Pose pose) { c.PushTransform(new TranslateTransform(x, y)); c.PushTransform(new ScaleTransform(size, size)); Figures.Draw(c, figure, pose); c.Pop(); c.Pop(); }
+                var x = 88 + i++ * 177;
+                At(x, 225, 1.6, new(1, 0, 0, false, 0));
+                At(x, 430, 1.4, new(1.05, 1.2, 0.8, true, 0));
+                At(x, 505, 0.46, new(1, 0, 0, false, 0));
+            }
+        }
+        var picture = new RenderTargetBitmap(1600, 520, 96, 96, PixelFormats.Pbgra32); picture.Render(visual);
+        using var to = File.Create(Path.Combine(folder, "figures.png")); var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } }; png.Save(to);
     }
 
     static void Logic()
@@ -213,6 +272,14 @@ static class Program
             var near = side switch { Side.Left => some[0].Move.X, Side.Top => some[0].Move.Y, Side.Right => size.Width - some[0].Move.X, _ => size.Height - some[0].Move.Y };
             Check($"{side}: icons lie at the edge and grow", (back - p).Length < 0.001 && inside && near < 60 && turned.Hover == some[5] && some[5].Size > 83, $"{near:0} from the edge");
         }
+
+        Theme? On(int y, int m, int d) => Festivals.On(new(y, m, d));
+        Check("festivals fall on their days", On(2026, 12, 25) == Theme.Christmas && On(2026, 12, 28) == Theme.Christmas && On(2026, 12, 31) == Theme.NewYear && On(2027, 1, 1) == Theme.NewYear
+            && On(2027, 2, 6) == Theme.ChineseNewYear && On(2027, 3, 10) == Theme.HariRaya && On(2027, 8, 31) == Theme.Merdeka && On(2027, 9, 16) == Theme.Merdeka
+            && On(2026, 11, 8) == Theme.Deepavali && On(2026, 10, 31) == Theme.Halloween && On(2027, 7, 1) is null);
+        Check("festivals that meet take turns", new[] { On(2027, 10, 28), On(2027, 10, 29) }.Order().SequenceEqual([Theme.Deepavali, Theme.Halloween]));
+        Check("every day of twenty years works", Enumerable.Range(0, 7300).All(i => { _ = Festivals.On(new DateOnly(2026, 1, 1).AddDays(i)); return true; }));
+        Check("the next one is known", Festivals.Next(new(2026, 12, 28)) is (Theme.NewYear, var from) && from == new DateOnly(2026, 12, 31));
 
         Check("broken settings still open", Settings.Parse("{\"IconSize\":9999,\"Zoom\":-3,\"Pins\":[null,{\"Id\":\"\",\"Name\":\"x\"},{\"Id\":\"a\",\"Name\":\"A\"},{\"Id\":\"A\",\"Name\":\"B\"}],\"BarShape\":null,\"Show\":\"nonsense\"}")
             is { IconSize: 80, Zoom: 1, Pins.Count: 1, BarShape: "Dock" } s && s.When() == ShowWhen.Uncovered);

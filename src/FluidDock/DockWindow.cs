@@ -28,6 +28,8 @@ public sealed class DockWindow : Window
     private MenuWindow? _menu;
     private LauncherWindow? _launcher;
     private SettingsWindow? _settingsWindow;
+    private DecorWindow? _decor;
+    private DateOnly _day;
 
     public DockWindow(Settings settings)
     {
@@ -55,7 +57,7 @@ public sealed class DockWindow : Window
 
         _pictureTimer.Tick += (_, _) => { _pictureTimer.Stop(); _picturePixels = PicturePixels; Load(); };
         SourceInitialized += OnSource;
-        Loaded += (_, _) => { Sync(); ShowOrHide(); _watcher.Start(); };
+        Loaded += (_, _) => { ShowTheme(); Sync(); ShowOrHide(); _watcher.Start(); };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceWindow);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 
@@ -128,6 +130,38 @@ public sealed class DockWindow : Window
         }
         LoadPictures();
         TellWatcher();
+        _view.UpdateLayout(); // the decorations go by its new size
+        PlaceTheme();
+    }
+
+    // ---- Theme ----
+
+    /// <summary>The theme for today. Its window is only made when there is one.</summary>
+    private void ShowTheme()
+    {
+        _day = DateOnly.FromDateTime(DateTime.Now);
+        var theme = Festivals.Chosen(_settings.Theme, _day);
+        if (theme is not null && _decor is null)
+        {
+            _decor = new DecorWindow(_view);
+            _decor.Show();
+            if (_outOfSight) Native.SetVisible(new WindowInteropHelper(_decor).Handle, false);
+            PlaceTheme();
+        }
+        _decor?.Use(theme, _settings.ThemeFigure);
+    }
+
+    private void PlaceTheme()
+    {
+        if (_decor is null || _hwnd == 0) return;
+        var depth = (int)Math.Ceiling(_view.NeededDepth * _scale);
+        _decor.Follow(_hwnd, _view.Side switch
+        {
+            Side.Top => new Box { Left = _screen.Left, Top = _edge },
+            Side.Left => new Box { Left = _edge, Top = _screen.Top },
+            Side.Right => new Box { Left = _edge - depth, Top = _screen.Top },
+            _ => new Box { Left = _screen.Left, Top = _edge - depth },
+        }, _view, _scale);
     }
 
     /// <summary>The edge the dock lies on: x for left and right, y for top and bottom.</summary>
@@ -167,7 +201,8 @@ public sealed class DockWindow : Window
     {
         if (_gone) return;
         if (_settings.HideTaskbar) Native.ShowTaskbars(false); // Windows brings it back by itself at times
-        if (_menu is null && _launcher is null && !_outOfSight) Native.Raise(_hwnd);
+        if (_menu is null && _launcher is null && !_outOfSight) { Native.Raise(_hwnd); _decor?.StayBehind(_hwnd); }
+        if (_day != DateOnly.FromDateTime(DateTime.Now)) ShowTheme();
         if (_engaged && !_hover.IsEnabled && !_pressing && !MouseHere) // it left without a word, as after a drag from another app
         {
             _view.MouseAt(null);
@@ -198,11 +233,13 @@ public sealed class DockWindow : Window
             _outOfSight = away;
             if (away) { _view.Rise(false); _view.Settle(); }
             Native.SetVisible(_hwnd, !away);
+            if (_decor is not null) Native.SetVisible(new WindowInteropHelper(_decor).Handle, !away);
         }
 #if DEBUG
         if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace) File.AppendAllText(trace + ".state", $"{DateTime.Now:ss.fff} covered {_seen.Covered} full {_seen.FullScreen} engaged {_engaged} here {MouseHere} drag {_dragging} gap {_gap is not null} menu {_menu is not null} all {_launcher is not null}\n");
 #endif
         _view.Rise(!away && (busy || _engaged || _settings.When() switch { ShowWhen.Always => true, ShowWhen.Uncovered => !_seen.Covered, _ => false }));
+        _decor?.Wake();
     }
 
     // ---- Settings ----
@@ -225,6 +262,7 @@ public sealed class DockWindow : Window
     {
         _settings.Save();
         ReadSettings();
+        ShowTheme();
         Sync();
         PlaceWindow();
         ApplyTaskbar();
@@ -260,6 +298,7 @@ public sealed class DockWindow : Window
     public void LetGo()
     {
         _gone = true;
+        _decor?.Close();
         _watcher.Dispose();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         if (_reserved) Native.Unreserve(_hwnd);
@@ -350,6 +389,7 @@ public sealed class DockWindow : Window
             _view.Arrange(order);
             foreach (var old in _tiles.Where(t => !_view.Tiles.Contains(t.Value)).ToList()) _tiles.Remove(old.Key);
             TellWatcher();
+            PlaceTheme(); // the bar has another length
         }
         _view.Wake();
 #if DEBUG
