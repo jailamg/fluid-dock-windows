@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
 using FluidDock;
 
 /// <summary>
@@ -199,6 +200,101 @@ static class Live
         Tell("it is quiet while nothing happens", (app.TotalProcessorTime - used).TotalMilliseconds < 250, $"{(app.TotalProcessorTime - used).TotalMilliseconds / 50:0.0}% of one core");
         ours.ForEach(Native.AskToClose);
         if (!app.WaitForExit(5000)) { Tell("it closes", false); app.Kill(); } else Tell("it closes", true);
+    }
+
+    [DllImport("user32.dll")] static extern nint SendMessageTimeoutW(nint hwnd, uint message, nint w, nint l, uint flags, uint milliseconds, out nint result);
+
+    static List<nint> Own() => Native.TopWindows().Where(w => { Native.GetWindowThreadProcessId(w, out var id); return id == _app.Id && Native.IsWindowVisible(w); }).ToList();
+
+    /// <summary>The thread that draws the dock answers within two seconds.</summary>
+    static bool Answers() => !_app.HasExited && Own().FirstOrDefault(w => Native.Title(w) == "Fluid Dock") is var dock and not 0 && SendMessageTimeoutW(dock, 0, 0, 0, 2, 2000, out _) != 0;
+
+    static AutomationElement? Part(string name, ControlType type, int tries = 30)
+    {
+        for (; tries > 0; tries--, Thread.Sleep(100))
+            foreach (var w in Own())
+                try { if (AutomationElement.FromHandle(w).FindFirst(TreeScope.Descendants, new AndCondition(new PropertyCondition(AutomationElement.NameProperty, name), new PropertyCondition(AutomationElement.ControlTypeProperty, type))) is { } found) return found; }
+                catch (Exception e) when (e is ElementNotAvailableException or COMException or TimeoutException) { }
+        return null;
+    }
+
+    /// <summary>A right click on the line between the icons, then one row of the menu.</summary>
+    static bool Choose(string row)
+    {
+        var line = File.ReadAllLines(Path.Combine(_folder, "trace.txt.tiles")).First(l => l.Split('|')[1] == "Line").Split('|')[0];
+        var bottom = System.Windows.Forms.Screen.PrimaryScreen!.Bounds.Bottom;
+        Move(int.Parse(line), bottom - 1, 200); Thread.Sleep(900); // it may have to be called first
+        Move(int.Parse(line), bottom - 24, 100); Thread.Sleep(300);
+        if (!Press(right: true)) return false;
+        if (Part(row, ControlType.Button) is not { } button) { Tell($"the menu has {row}", false); return false; }
+        Thread.Sleep(300);
+        ((InvokePattern)button.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
+        return true;
+    }
+
+    /// <summary>Adds a folder through the menu, and changes the size in Settings, as a user does.</summary>
+    public static void Menu(string exe, string folder, int wait)
+    {
+        _folder = folder;
+        Directory.CreateDirectory(folder);
+        for (var i = 0; Idle() < 20; i++) { if (i >= wait) { Console.WriteLine("the PC is in use; not run"); return; } Thread.Sleep(1000); }
+        Environment.SetEnvironmentVariable("DOCK_TRACE", Path.Combine(folder, "trace.txt"));
+        var chosen = Directory.CreateDirectory(Path.Combine(folder, "Chosen folder")).FullName;
+        Native.GetCursorPos(out var home);
+        var front = Native.GetForegroundWindow();
+        Directory.CreateDirectory(Path.Combine(folder, "settings"));
+        File.WriteAllText(Path.Combine(folder, "settings", "settings.json"), """{"IconSize":50,"Show":"OnHover"}""");
+        _app = Start(exe, Path.Combine(folder, "settings"));
+        try
+        {
+            Thread.Sleep(2500);
+            var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+            Calm(s.Left + s.Width / 2, s);
+            if (Choose("Dock settings…") && Part("Icon size", ControlType.Slider) is { } slider)
+            {
+                int Width() { var t = Tiles(); return t[^1].X - t[0].X; }
+                Thread.Sleep(600);
+                Tell("the dock can be seen while Settings is open", Visible(s.Left + s.Width / 2, s.Bottom - 32));
+                var before = Width();
+                ((RangeValuePattern)slider.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(76);
+                Thread.Sleep(900);
+                Tell("a larger size shows at once", Width() > before * 1.3, $"{before} to {Width()}");
+                ((RangeValuePattern)slider.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(34);
+                Thread.Sleep(900);
+                Tell("and a smaller one", Width() < before * 0.8, Width());
+                foreach (var w in Own().Where(w => Native.Title(w).Contains("settings"))) Native.AskToClose(w);
+                Thread.Sleep(500);
+            }
+            Calm(s.Left + s.Width / 2, s);
+            if (!Choose("Add a folder…")) return;
+            nint ask = 0;
+            for (var i = 0; i < 40 && ask == 0; i++) { Thread.Sleep(100); ask = Own().FirstOrDefault(w => Native.Class(w) == "#32770"); }
+            Thread.Sleep(1500);
+            Console.WriteLine("     windows: " + string.Join(", ", Own().Select(w => $"{Native.Class(w).Split('[')[0]} '{Native.Title(w)}'")));
+            Tell("the question for a folder is there and stays", ask != 0 && Own().Contains(ask));
+            Tell("it is in front", Native.GetForegroundWindow() == ask);
+            Tell("the dock answers while it is open", Answers());
+            if (Own().Contains(ask))
+            {
+                var root = AutomationElement.FromHandle(ask);
+                var box = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit)).Cast<AutomationElement>().FirstOrDefault(e => e.Current.AutomationId == "1152");
+                (box?.GetCurrentPattern(ValuePattern.Pattern) as ValuePattern)?.SetValue(chosen);
+                var ok = root.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.AutomationIdProperty, "1"));
+                (ok?.GetCurrentPattern(InvokePattern.Pattern) as InvokePattern)?.Invoke();
+                Thread.Sleep(1500);
+            }
+            Tell("the folder is in the dock", Find("Chosen folder") > 0);
+            Tell("the dock answers afterwards", Answers());
+            Calm(s.Left + s.Width / 2, s);
+            Tell("the menu still opens", Choose("Dock settings…") && Part("Icon size", ControlType.Slider) is not null);
+        }
+        catch (Interrupted) { Console.WriteLine("the user moved the mouse; stopped"); }
+        finally
+        {
+            if (!_app.HasExited) _app.Kill();
+            if (_at.X != 0) SetCursorPos(home.X, home.Y);
+            Native.BringForward(front);
+        }
     }
 
     public static void Run(string exe, string folder, int wait)

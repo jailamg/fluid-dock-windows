@@ -247,6 +247,6 @@ public sealed class LauncherWindow : Sheet
     private async void Open(InstalledApp app)
     {
         Leave();
-        if (await Apps.OpenAsync(app.Id) is { } problem) MessageBox.Show(problem, $"Could not open {app.Name}", MessageBoxButton.OK, MessageBoxImage.Warning);
+        if (await Apps.OpenAsync(app.Id) is { } problem) Ask.Tell(problem, $"Could not open {app.Name}");
     }
 }

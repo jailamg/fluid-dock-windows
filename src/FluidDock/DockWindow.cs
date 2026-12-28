@@ -53,6 +53,7 @@ public sealed class DockWindow : Window
         DragLeave += (_, _) => { RemoveGap(); Consider(420); };
         Drop += OnDrop;
 
+        _pictureTimer.Tick += (_, _) => { _pictureTimer.Stop(); _picturePixels = PicturePixels; Load(); };
         SourceInitialized += OnSource;
         Loaded += (_, _) => { Sync(); ShowOrHide(); _watcher.Start(); };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceWindow);
@@ -159,7 +160,7 @@ public sealed class DockWindow : Window
     private void ShowOrHide()
     {
         if (_hwnd == 0 || _gone) return;
-        var busy = _dragging || _gap is not null || _menu is not null || _launcher is not null;
+        var busy = _dragging || _gap is not null || _menu is not null || _launcher is not null || _settingsWindow is not null; // changes in Settings can be seen
         // Nothing comes up over a game or a video.
         var away = _seen.FullScreen && !busy;
         if (away != _outOfSight)
@@ -232,9 +233,10 @@ public sealed class DockWindow : Window
     {
         if (_settingsWindow is not null) { _settingsWindow.Activate(); return; }
         _settingsWindow = new SettingsWindow(_settings, SettingsChanged);
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Closed += (_, _) => { _settingsWindow = null; ShowOrHide(); };
         _settingsWindow.Show();
         _settingsWindow.Activate();
+        ShowOrHide();
     }
 
     // ---- What is in it ----
@@ -352,14 +354,22 @@ public sealed class DockWindow : Window
 
     // ---- Pictures ----
 
+    /// <summary>Twice the size at rest: exactly halved it stays sharp, and it is large enough for the largest zoom.</summary>
+    private int PicturePixels => (int)Math.Round(_view.WantedIcon * _scale) * 2;
+
     private void LoadPictures()
     {
-        // Twice the size at rest: exactly halved it stays sharp, and it is large enough for the largest zoom.
-        var pixels = (int)Math.Round(_view.WantedIcon * _scale) * 2;
+        var pixels = PicturePixels;
         if (pixels == _picturePixels) return;
-        _picturePixels = pixels;
-        foreach (var tile in _view.Tiles) LoadPicture(tile);
+        if (_picturePixels == 0) { _picturePixels = pixels; Load(); return; }
+        // A slider passes many sizes. Until it rests, the pictures there are only get scaled.
+        _pictureTimer.Stop();
+        _pictureTimer.Start();
     }
+
+    private readonly DispatcherTimer _pictureTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+
+    private void Load() { foreach (var tile in _view.Tiles) LoadPicture(tile); }
 
     private async void LoadPicture(Tile tile)
     {
@@ -490,7 +500,7 @@ public sealed class DockWindow : Window
     {
         if (await Apps.OpenAsync(id, files) is not { } problem) return;
         _view.Land(tile);
-        MessageBox.Show(problem, $"Could not open {tile.Name}", MessageBoxButton.OK, MessageBoxImage.Warning);
+        Ask.Tell(problem, $"Could not open {tile.Name}");
     }
 
     // ---- Menu, all apps ----
@@ -543,10 +553,18 @@ public sealed class DockWindow : Window
         _menu.ShowAbove(_view.PointToScreen(at), _screen);
     }
 
-    private void AddFolder()
+    private bool _asking;
+
+    private async void AddFolder()
     {
-        var ask = new Microsoft.Win32.OpenFolderDialog { Title = "Choose a folder for the Dock" };
-        if (ask.ShowDialog() == true) Pin(new(ask.FolderName, Path.GetFileName(ask.FolderName) is { Length: > 0 } name ? name : ask.FolderName, false));
+        if (_asking) return;
+        _asking = true;
+        try
+        {
+            if (await Ask.FolderAsync("Choose a folder for the Dock") is { } folder)
+                Pin(new(folder, Path.GetFileName(folder.TrimEnd('\\')) is { Length: > 0 } name ? name : folder, false));
+        }
+        finally { _asking = false; }
     }
 
     public void OpenLauncher()
@@ -647,7 +665,7 @@ public sealed class DockWindow : Window
         else
         {
             try { pins = await Apps.Run(() => files.Take(20).Select(Apps.PinFor).ToList()); }
-            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { MessageBox.Show(x.Message, "Could not add this to the Dock"); return; }
+            catch (Exception x) when (x is IOException or UnauthorizedAccessException) { Ask.Tell(x.Message, "Could not add this to the Dock"); return; }
         }
         // The place counts only its own sort; the list holds both.
         foreach (var pin in Enumerable.Reverse(pins))

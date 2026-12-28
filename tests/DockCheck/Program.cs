@@ -27,9 +27,10 @@ static class Program
             case "windows": Windows(args[1]); break;
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
+            case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
             case "cover": Live.Cover(args[1], args[2]); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | live <exe> <folder> <seconds to wait>"); return 2;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -183,6 +184,9 @@ static class Program
         Check("a removed tile goes away", view.Tiles.Count == 11 && view.AtRest, view.Tiles.Count);
         view.Hop(swapped[4], 3); Run(view, 0.62 * 3 + 2);
         Check("hops end", swapped[4].Hop < 0 && view.AtRest);
+        var was = view.RestWidth; view.WantedIcon = 70; Run(view, 1);
+        Check("a new size takes effect without a new order", view.RestWidth > was * 1.35, $"{was:0} to {view.RestWidth:0}");
+        view.WantedIcon = 50;
         view.Rise(false); Run(view, 2);
         Check("hidden at rest", view.Hidden && view.AtRest);
         view.Rise(true);

@@ -53,9 +53,9 @@ public sealed class DockView : FrameworkElement
     public List<Tile> Tiles { get; } = [];
     /// <summary>Icon size at rest. Smaller than asked when the screen is too narrow for all tiles.</summary>
     public double Icon { get; private set; } = 50;
-    public double WantedIcon { get; set; } = 50;
-    public double Zoom { get; set; } = 1.7;
-    public double WidestBar { get; set; } = 1800;
+    public double WantedIcon { get; set { field = value; FitIcons(); } } = 50;
+    public double Zoom { get; set { field = value; FitIcons(); } } = 1.7;
+    public double WidestBar { get; set { field = value; FitIcons(); } } = 1800;
 
     private BarShape _shape;
     private Brush _fill = Brushes.Black;
