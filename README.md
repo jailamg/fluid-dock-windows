@@ -53,6 +53,8 @@ Updates are signed with a key that is only on the maker's PC and in its backup, 
 `tools\release.ps1 -Notes "What is new"` publishes the version in `FluidDock.csproj` to the [releases](https://github.com/jailamg/fluid-dock-windows/releases) of this repository, where the app looks for updates. `-Try` does everything but publish.
 
 `tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>`, `themes <folder>`, `figures <folder>` and `windows <folder>` run quietly.
+
+`film <file.mp4>` and `film-tall <file.mp4>` make the introduction film, 1920x1080 and 1080x1920, about four minutes each.
 `update <older exe> <newer exe> <folder> [race]` goes through a whole update from a small server on this PC, with two Debug builds, and `github` does it from the real releases.
 `cover`, `taskbar`, `theme`, `sides`, `menu`, `features` and `live` start the real app; the last four use the mouse for up to a minute, once nobody has used the PC for a while.
 

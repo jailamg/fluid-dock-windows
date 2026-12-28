@@ -30,6 +30,8 @@ static class Program
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
             case "update": Live.Update(args[1], args[2], args[3], args.Length > 4); break;
+            case "film" or "film-tall": return Film.Make(args[1], args[0] == "film-tall", [.. args.Skip(2).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture))]);
+            case "watch": return Task.Run(() => MovieCheck.Run(args[1], args[2], [.. args.Skip(3).Select(a => double.Parse(a, System.Globalization.CultureInfo.InvariantCulture))])).Result;
             case "signed": Check("the app takes this signature", Updater.IsSigned(File.ReadAllBytes(args[1]), File.ReadAllText(args[1] + ".sig"), Updater.Maker)); break;
             case "github": Live.UpdateFromGitHub(args[1], args[2], args[3]); break;
             case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
