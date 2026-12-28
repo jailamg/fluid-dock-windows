@@ -68,6 +68,17 @@ static class Live
     static int Find(string name) => Tiles().FirstOrDefault(t => t.Name == name, (X: -1, Name: "")).X;
     static bool Visible(int x, int y) { Native.GetWindowThreadProcessId(WindowFromPoint(new Spot { X = x, Y = y }), out var id); return id == _app.Id; }
 
+    /// <summary>Clicks a window of the test: Windows does not let a program bring its own window forward just after the mouse was used.</summary>
+    static void ToFront(string title, System.Drawing.Rectangle s)
+    {
+        if (Native.Title(Native.GetForegroundWindow()) == title || !Native.GetCursorPos(out var home)) return;
+        var middle = new Spot { X = s.Left + s.Width / 2, Y = s.Top + s.Height / 2 };
+        SetCursorPos(middle.X, middle.Y);
+        if (Native.Title(WindowFromPoint(middle)) == title) { mouse_event(2, 0, 0, 0, 0); Thread.Sleep(60); mouse_event(4, 0, 0, 0, 0); }
+        Thread.Sleep(60);
+        SetCursorPos(home.X, home.Y);
+    }
+
     /// <summary>The mouse away from the dock, until it lies still.</summary>
     static void Calm(int x, System.Drawing.Rectangle s) { Move(x, s.Top + s.Height / 2, 60); Thread.Sleep(1100); }
 
@@ -96,7 +107,7 @@ static class Live
         using var ready = new ManualResetEventSlim();
         var thread = new Thread(() =>
         {
-            form = new() { Text = title, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = !tool, TopMost = tool, FormBorderStyle = tool || title.Contains("whole") ? System.Windows.Forms.FormBorderStyle.None : System.Windows.Forms.FormBorderStyle.Sizable };
+            form = new() { BackColor = title.Contains("pink") ? System.Drawing.Color.DeepPink : System.Drawing.SystemColors.Control, Text = title, StartPosition = System.Windows.Forms.FormStartPosition.Manual, Bounds = at, ShowInTaskbar = !tool, TopMost = tool, FormBorderStyle = tool || title.Contains("whole") ? System.Windows.Forms.FormBorderStyle.None : System.Windows.Forms.FormBorderStyle.Sizable };
             if (gives is not null) form.MouseDown += (_, _) => form.DoDragDrop(new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { gives }), System.Windows.Forms.DragDropEffects.All);
             form.Shown += (_, _) => { form.Activate(); ready.Set(); };
             System.Windows.Forms.Application.Run(form);
@@ -386,7 +397,7 @@ static class Live
                 Shoot(theme, 330);
                 Tell("clicks go through", Enumerable.Range(0, 40).All(i => !Visible(s.Left + s.Width / 2 - 400 + i * 20, s.Bottom - 150 - i % 5 * 12)));
                 if (theme != "Christmas") continue;
-                using (Form(s, "DockCheck whole screen", false)) { Thread.Sleep(1500); Tell("gone over a full screen", !Native.IsWindowVisible(all[decor]) && !Native.IsWindowVisible(all[dock])); }
+                using (Form(s, "DockCheck whole screen", false)) { ToFront("DockCheck whole screen", s); Thread.Sleep(1500); Tell("gone over a full screen", !Native.IsWindowVisible(all[decor]) && !Native.IsWindowVisible(all[dock]), $"theme {Native.IsWindowVisible(all[decor])}, dock {Native.IsWindowVisible(all[dock])}, in front: {(Native.Title(Native.GetForegroundWindow()) == "DockCheck whole screen" ? "the test" : "another app")}"); }
                 Thread.Sleep(1500);
                 Tell("and back after it", Native.IsWindowVisible(all[decor]) && Native.IsWindowVisible(all[dock]));
             }
@@ -397,6 +408,109 @@ static class Live
             }
         }
         static bool Mine(nint w, string title) { Native.GetWindowThreadProcessId(w, out var id); return id == _app.Id && Native.Title(w) == title; }
+    }
+
+    /// <summary>Pictures of windows, an open folder, making a group, and changing the profile, with the real mouse.</summary>
+    public static void Features(string exe, string folder, int wait, bool top = false)
+    {
+        _folder = folder;
+        Directory.CreateDirectory(folder);
+        for (var i = 0; Idle() < 20; i++) { if (i >= wait) { Console.WriteLine("the PC is in use; not run"); return; } Thread.Sleep(1000); }
+        Environment.SetEnvironmentVariable("DOCK_TRACE", Path.Combine(folder, "trace.txt"));
+        var inside = Directory.CreateDirectory(Path.Combine(folder, "Open me")).FullName;
+        File.WriteAllText(Path.Combine(inside, "one.txt"), "1");
+        Directory.CreateDirectory(Path.Combine(inside, "Deeper"));
+        var pins = Apps.Defaults(Apps.ListAsync().Result);
+        pins.Add(new(inside, "Open me", false));
+        var set = Directory.CreateDirectory(Path.Combine(folder, "settings")).FullName;
+        File.WriteAllText(Path.Combine(set, "settings.json"), System.Text.Json.JsonSerializer.Serialize(new Settings { Position = top ? "Top" : "Bottom", Show = "Always", Theme = "Off", Pins = pins, Profile = "Work", Profiles = [new() { Name = "Work", Pins = pins }, new() { Name = "Home", Pins = pins.Take(2).ToList() }] }));
+        Native.GetCursorPos(out var home);
+        var front = Native.GetForegroundWindow();
+        var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        int y = top ? s.Top + 36 : s.Bottom - 36, middle = s.Left + s.Width / 2, away = top ? 1 : -1; // away from the dock
+        void Shoot(string name, int height) { using var b = new System.Drawing.Bitmap(1300, height); using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(middle - 650, top ? s.Top : s.Bottom - height, 0, 0, b.Size); b.Save(Path.Combine(_folder, name + ".png")); }
+        nint Sheet(string title) => Own().FirstOrDefault(w => Native.Title(w) == title);
+        _app = Start(exe, set);
+        try
+        {
+            Thread.Sleep(2500);
+            using (var one = Form(new(s.Left + 200, s.Top + 450, 500, 320), "(3) DockCheck pink", false))
+            using (var two = Form(new(s.Left + 800, s.Top + 450, 500, 320), "DockCheck second", false))
+            {
+                Thread.Sleep(1200);
+                var tile = Tiles().FirstOrDefault(t => t.Name.Contains("DockCheck"));
+                Tell("the test's windows are in the dock", tile.Name is not null);
+                Move(tile.X, y + 200 * away, 0); Move(tile.X, y, 200); Thread.Sleep(1500);
+                var preview = Sheet("Window previews");
+                Tell("pictures of the windows come up", preview != 0);
+                Shoot("previews", 420);
+                var box = Native.Frame(preview);
+                using var shot = new System.Drawing.Bitmap(Math.Max(1, box.Right - box.Left), Math.Max(1, box.Bottom - box.Top));
+                using (var g = System.Drawing.Graphics.FromImage(shot)) g.CopyFromScreen(box.Left, box.Top, 0, 0, shot.Size);
+                var pink = new List<(int X, int Y)>();
+                for (var py = 0; py < shot.Height; py += 4) for (var px = 0; px < shot.Width; px += 4) { var c = shot.GetPixel(px, py); if (c.R > 220 && c.G < 60 && c.B is > 110 and < 180) pink.Add((px, py)); }
+                Tell("the picture shows the window itself", pink.Count > 300, $"{pink.Count} points");
+                if (pink.Count > 0)
+                {
+                    var (tx, ty) = pink[pink.Count / 2];
+                    Move(box.Left + tx, box.Top + ty, 350); Thread.Sleep(900);
+                    Tell("they stay while the mouse is on them", Sheet("Window previews") != 0 && Ours());
+                    if (Press()) { Thread.Sleep(800); Tell("a click brings that window forward", Native.GetForegroundWindow() == one.Handle1); }
+                    Tell("and the pictures go", Sheet("Window previews") == 0);
+                }
+                Move(tile.X, y + 250 * away, 60); Move(tile.X, y, 200); Thread.Sleep(1100);
+                var there = Sheet("Window previews") != 0;
+                Move(middle, s.Top + 600, 200); Thread.Sleep(1100);
+                Tell("they go when the mouse leaves", there && Sheet("Window previews") == 0);
+            }
+            Thread.Sleep(900);
+
+            Move(Find("Open me"), y + 200 * away, 0); Move(Find("Open me"), y, 200); Thread.Sleep(500);
+            if (Press())
+            {
+                Tell("a folder opens above the dock", Part("Open in File Explorer", ControlType.Button) is not null && Part("one.txt", ControlType.Button) is not null);
+                Thread.Sleep(900); Shoot("folder", 620);
+                if (Part("Deeper", ControlType.Button)?.Current.BoundingRectangle is { } at)
+                {
+                    Move((int)(at.X + at.Width / 2), (int)(at.Y + 40), 250); Thread.Sleep(200);
+                    if (Press()) Tell("a folder in it opens in the same place", Part("Back", ControlType.Button) is not null);
+                }
+                Escape(); Thread.Sleep(700);
+                Tell("Escape closes it", Sheet("Open me") == 0);
+            }
+
+            int from = Find("Calculator"), to = Find("Notepad");
+            Move(from, y + 200 * away, 0); Move(from, y, 200); Thread.Sleep(300);
+            if (Ours())
+            {
+                mouse_event(2, 0, 0, 0, 0);
+                try { Thread.Sleep(60); Move(from + Math.Sign(to - from) * 14, y, 60); Move(to - Math.Sign(to - from) * 6, y, 350); Thread.Sleep(750); Shoot("into", 300); } finally { mouse_event(4, 0, 0, 0, 0); }
+                Thread.Sleep(1000);
+            }
+            Tell("an app held over another makes a group", Find("Group") > 0 && Find("Calculator") < 0 && Find("Notepad") < 0);
+            Move(middle, s.Top + 600, 60); Thread.Sleep(700);
+            Move(Find("Group"), y + 200 * away, 0); Move(Find("Group"), y, 200); Thread.Sleep(500);
+            if (Press())
+            {
+                Tell("a group opens", Part("Name of the group", ControlType.Edit) is not null && Part("Calculator", ControlType.Button) is not null);
+                Thread.Sleep(800); Shoot("group", 520);
+                if (Part("Take out of the group: Calculator", ControlType.Button)?.GetCurrentPattern(InvokePattern.Pattern) is InvokePattern take) { take.Invoke(); Thread.Sleep(1300); Tell("taking one out leaves the other", Find("Group") < 0 && Find("Calculator") > 0 && Find("Notepad") > 0); }
+            }
+
+            Move(middle, s.Top + 600, 60); Thread.Sleep(700);
+            Move(Find("Work"), y + 200 * away, 0); Move(Find("Work"), y, 200); Thread.Sleep(400);
+            if (Press()) { Thread.Sleep(1500); Tell("a click changes the profile", Find("Home") > 0 && Find("Notepad") < 0); Shoot("profile", 300); }
+            Move(middle, s.Top + 600, 60); Thread.Sleep(600);
+            Tell("it still answers", Answers());
+        }
+        catch (Interrupted) { Console.WriteLine("the user moved the mouse; stopped"); }
+        finally
+        {
+            foreach (var w in Own().Where(w => Native.Title(w) == "Fluid Dock")) Native.AskToClose(w);
+            if (!_app.WaitForExit(4000)) { Tell("it closes", false); _app.Kill(); }
+            if (_at.X != 0) SetCursorPos(home.X, home.Y);
+            Native.BringForward(front);
+        }
     }
 
     public static void Run(string exe, string folder, int wait)

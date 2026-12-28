@@ -28,9 +28,9 @@ public sealed class DecorWindow : Window
         };
     }
 
-    public void Use(Theme? theme, bool figure)
+    public void Use(Theme? theme, bool figure, string names)
     {
-        (_view.Theme, _view.ShowFigure) = (theme, figure);
+        (_view.Theme, _view.ShowFigure, _view.Names) = (theme, figure, names);
         _view.Wake();
     }
 

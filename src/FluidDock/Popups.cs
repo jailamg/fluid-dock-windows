@@ -16,10 +16,15 @@ public abstract class Sheet : Window
     private readonly ScaleTransform _grow = new(0.7, 0.5);
     private bool _leaving;
 
+    /// <summary>False for a sheet that only comes up under the mouse.</summary>
+    protected virtual bool TakesFocus => true;
+    public bool IsLeaving => _leaving;
+    protected virtual void OnLeaving() { }
+
     protected Sheet(Look look, double radius)
     {
         (WindowStyle, ResizeMode, AllowsTransparency, Background) = (WindowStyle.None, ResizeMode.NoResize, true, Brushes.Transparent);
-        (ShowInTaskbar, Topmost, FontSize) = (false, true, 13);
+        (ShowInTaskbar, Topmost, FontSize, ShowActivated) = (false, true, 13, TakesFocus);
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         foreach (var (key, colour) in look.Palette()) Resources[key] = new SolidColorBrush(colour);
         SetResourceReference(ForegroundProperty, "Text");
@@ -30,34 +35,70 @@ public abstract class Sheet : Window
         Content = new Grid { Margin = new(Edge), Children = { shadow, Body }, RenderTransform = _grow, RenderTransformOrigin = new(0.5, 1), Opacity = 0 };
         Deactivated += (_, _) => Leave();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Leave(); } };
-        SourceInitialized += (_, _) => Native.MakeTool(new WindowInteropHelper(this).Handle, neverActive: false);
+        SourceInitialized += (_, _) => Native.MakeTool(new WindowInteropHelper(this).Handle, neverActive: !TakesFocus);
     }
 
     /// <summary>Places the sheet inside the screen, with the side that faces the dock at a point in real pixels.</summary>
+    protected void MoveTo(Point at, Side side, Box screen)
+    {
+        var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
+        int width = (int)Math.Ceiling(Width * scale), height = (int)Math.Ceiling(Height * scale), edge = (int)(Edge * scale);
+        var (left, top) = side switch
+        {
+            Side.Left => (at.X - edge, at.Y - height / 2.0), Side.Right => (at.X - width + edge, at.Y - height / 2.0),
+            Side.Top => (at.X - width / 2.0, at.Y - edge), _ => (at.X - width / 2.0, at.Y - height + edge),
+        };
+        left = Math.Clamp(left, screen.Left - edge + 6, Math.Max(screen.Left - edge + 6, screen.Right - width + edge - 6));
+        top = Math.Clamp(top, screen.Top - edge + 6, Math.Max(screen.Top - edge + 6, screen.Bottom - height + edge - 6));
+        Native.Place(new WindowInteropHelper(this).Handle, (int)left, (int)top, width, height);
+        ((Grid)Content).RenderTransformOrigin = new(Math.Clamp((at.X - left) / Math.Max(1, width), 0, 1), Math.Clamp((at.Y - top) / Math.Max(1, height), 0, 1));
+    }
+
     protected void ShowAt(Point at, Side side, Box screen)
     {
-        var hwnd = new WindowInteropHelper(this).EnsureHandle();
-        void Place()
-        {
-            var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
-            int width = (int)Math.Ceiling(Width * scale), height = (int)Math.Ceiling(Height * scale), edge = (int)(Edge * scale);
-            var (left, top) = side switch
-            {
-                Side.Left => (at.X - edge, at.Y - height / 2.0), Side.Right => (at.X - width + edge, at.Y - height / 2.0),
-                Side.Top => (at.X - width / 2.0, at.Y - edge), _ => (at.X - width / 2.0, at.Y - height + edge),
-            };
-            left = Math.Clamp(left, screen.Left - edge + 6, Math.Max(screen.Left - edge + 6, screen.Right - width + edge - 6));
-            top = Math.Clamp(top, screen.Top - edge + 6, Math.Max(screen.Top - edge + 6, screen.Bottom - height + edge - 6));
-            Native.Place(hwnd, (int)left, (int)top, width, height);
-            ((Grid)Content).RenderTransformOrigin = new(Math.Clamp((at.X - left) / Math.Max(1, width), 0, 1), Math.Clamp((at.Y - top) / Math.Max(1, height), 0, 1));
-        }
-        Place();
+        new WindowInteropHelper(this).EnsureHandle();
+        MoveTo(at, side, screen);
         Show();
-        Place(); // once more: another screen can have another scale
-        Activate();
+        MoveTo(at, side, screen); // once more: another screen can have another scale
+        if (TakesFocus) Activate();
         Motion.To((Grid)Content, OpacityProperty, 1, 130);
-        Motion.To(_grow, ScaleTransform.ScaleXProperty, 1, 420, Motion.Bouncy);
-        Motion.To(_grow, ScaleTransform.ScaleYProperty, 1, 420, Motion.Bouncy);
+        Bounce(null);
+    }
+
+    protected void Bounce(double? from = 0.93)
+    {
+        Motion.To(_grow, ScaleTransform.ScaleXProperty, 1, 420, Motion.Bouncy, from);
+        Motion.To(_grow, ScaleTransform.ScaleYProperty, 1, 420, Motion.Bouncy, from);
+    }
+
+    /// <summary>Beside the dock, with the middle of the sheet at a tile.</summary>
+    public void ShowBeside(Point tip, Side side, Box screen) => ShowAt(tip, side, screen);
+
+    /// <summary>A picture with a name below it.</summary>
+    protected static Button IconTile(string name, Image image, double width)
+    {
+        image.HorizontalAlignment = HorizontalAlignment.Center;
+        var text = new TextBlock { Text = name, FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, Height = 33, Margin = new(0, 8, 0, 0) };
+        var tile = new Button { Content = new StackPanel { Width = width - 10, Children = { image, text } }, Padding = new(3, 12, 3, 5), Width = width, ToolTip = name };
+        tile.SetResourceReference(StyleProperty, "FlatButton");
+        tile.SetResourceReference(ForegroundProperty, "Text");
+        AutomationProperties.SetName(tile, name);
+        return tile;
+    }
+
+    /// <summary>Lets a tile be dragged to the dock or to another app.</summary>
+    protected void LetDrag(Button tile, Func<DataObject> data, DragDropEffects effects, Action after)
+    {
+        Point? from = null;
+        tile.PreviewMouseLeftButtonDown += (_, e) => from = e.GetPosition(this);
+        tile.PreviewMouseMove += (_, e) =>
+        {
+            if (from is not { } start || e.LeftButton != MouseButtonState.Pressed || (e.GetPosition(this) - start).Length < 8) return;
+            from = null;
+            tile.ReleaseMouseCapture();
+            try { DragDrop.DoDragDrop(tile, data(), effects); }
+            finally { after(); }
+        };
     }
 
     /// <summary>Sinks back into the dock, then closes.</summary>
@@ -66,6 +107,7 @@ public abstract class Sheet : Window
         if (_leaving) return;
         _leaving = true;
         IsHitTestVisible = false;
+        OnLeaving();
         Motion.To((Grid)Content, OpacityProperty, 0, 140);
         Motion.To(_grow, ScaleTransform.ScaleYProperty, 0.75, 160);
         await Task.Delay(SystemParameters.ClientAreaAnimation ? 150 : 1);
@@ -107,8 +149,6 @@ public sealed class MenuWindow : Sheet
         Body.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         (Width, Height) = (Math.Max(190, Math.Ceiling(Body.DesiredSize.Width)) + 2 * Edge, Math.Ceiling(Body.DesiredSize.Height) + 2 * Edge);
     }
-
-    public void ShowBeside(Point tip, Side side, Box screen) => ShowAt(tip, side, screen);
 }
 
 /// <summary>All installed apps, with a search box. A click opens one; the round button keeps it in the dock.</summary>
@@ -121,7 +161,6 @@ public sealed class LauncherWindow : Sheet
     private readonly List<(InstalledApp App, FrameworkElement Tile)> _tiles = [];
     private readonly Func<string, bool> _isKept;
     private readonly Action<InstalledApp> _keep;
-    private bool _dragging;
 
     public LauncherWindow(Look look, Func<string, bool> isKept, Action<InstalledApp> keep) : base(look, 26)
     {
@@ -152,7 +191,7 @@ public sealed class LauncherWindow : Sheet
         Loaded += async (_, _) => { _search.Focus(); await Fill(await Apps.ListAsync()); var fresh = await Apps.ListAsync(again: true); if (!fresh.SequenceEqual(_tiles.Select(t => t.App))) await Fill(fresh); };
     }
 
-    public void ShowBeside(Point inner, Side side, Box screen)
+    public new void ShowBeside(Point inner, Side side, Box screen)
     {
         var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
         var room = side switch { Side.Bottom => inner.Y - screen.Top, Side.Top => screen.Bottom - inner.Y, _ => screen.Height };
@@ -191,12 +230,8 @@ public sealed class LauncherWindow : Sheet
 
     private FrameworkElement Tile(InstalledApp app)
     {
-        var image = new Image { Width = 48, Height = 48, HorizontalAlignment = HorizontalAlignment.Center };
-        var name = new TextBlock { Text = app.Name, FontSize = 12, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, Height = 33, Margin = new(0, 8, 0, 0) };
-        var open = new Button { Content = new StackPanel { Width = TileWidth - 14, Children = { image, name } }, Padding = new(3, 12, 3, 5), Width = TileWidth - 4, ToolTip = app.Name };
-        open.SetResourceReference(StyleProperty, "FlatButton");
-        open.SetResourceReference(ForegroundProperty, "Text");
-        AutomationProperties.SetName(open, app.Name);
+        var image = new Image { Width = 48, Height = 48 };
+        var open = IconTile(app.Name, image, TileWidth - 4);
         open.Click += (_, _) => Open(app);
 
         var keep = new Button { Width = 26, Height = 26, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new(0, 5, 7, 0) };
@@ -222,20 +257,7 @@ public sealed class LauncherWindow : Sheet
         keep.IsKeyboardFocusedChanged += (_, _) => ShowButton();
         open.IsKeyboardFocusedChanged += (_, _) => ShowButton();
 
-        // Can also be dragged onto the dock.
-        Point? from = null;
-        open.PreviewMouseLeftButtonDown += (_, e) => from = e.GetPosition(this);
-        open.PreviewMouseMove += (_, e) =>
-        {
-            if (from is not { } start || e.LeftButton != MouseButtonState.Pressed || (e.GetPosition(this) - start).Length < 8 || _dragging) return;
-            _dragging = true;
-            from = null;
-            open.ReleaseMouseCapture();
-            var data = new DataObject();
-            data.SetData(DockWindow.AppFormat, app.Id);
-            try { DragDrop.DoDragDrop(open, data, DragDropEffects.Copy); }
-            finally { _dragging = false; ShowKept(); ShowButton(); }
-        };
+        LetDrag(open, () => { var data = new DataObject(); data.SetData(DockWindow.AppFormat, app.Id); return data; }, DragDropEffects.Copy, () => { ShowKept(); ShowButton(); });
         return tile;
     }
 

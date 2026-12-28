@@ -188,6 +188,10 @@ public static class Apps
         Pictures.GetOrAdd((id, size), key => Run(() =>
             Native.ShellPicture(key.Item1, 256, iconOnly) is var (pixels, width, height) ? Fit(FromPixels(pixels, width, height), size) : null));
 
+    /// <summary>A file in an open folder. Not kept: files change, and there can be many.</summary>
+    public static Task<BitmapSource?> FilePictureAsync(string path, int size, bool iconOnly) =>
+        Run(() => Native.ShellPicture(path, size * 2, iconOnly) is var (pixels, width, height) ? Fit(FromPixels(pixels, width, height), size) : null);
+
     public static Task<BitmapSource?> BinPictureAsync(bool full, int size) =>
         Pictures.GetOrAdd((full ? "bin:full" : "bin:empty", size), key => Run(() =>
         {

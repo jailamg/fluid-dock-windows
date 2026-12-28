@@ -22,7 +22,7 @@ public sealed class DecorView : FrameworkElement
     private bool _running;
     private TimeSpan _last;
 
-    private enum Kind { Snow, Petal, Confetti, Spark, Rain, Bat, Glow, Rocket, Splash }
+    private enum Kind { Snow, Petal, Confetti, Spark, Rain, Bat, Glow, Rocket, Splash, Balloon }
 
     private struct Bit
     {
@@ -55,6 +55,8 @@ public sealed class DecorView : FrameworkElement
     public void Shift(double x, double y) => (_offset.X, _offset.Y) = (x, y);
 
     public bool ShowFigure { get; set; } = true;
+    /// <summary>Whose birthday it is.</summary>
+    public string Names { get; set; } = "";
 
     public Theme? Theme
     {
@@ -184,6 +186,10 @@ public sealed class DecorView : FrameworkElement
                 case FluidDock.Theme.Merdeka:
                     if (Chance(9)) Paper(x, top, One(0xE2323A, 0xFFFFFF, 0x2F5FD0, 0xFFD21F));
                     break;
+                case FluidDock.Theme.Birthday:
+                    if (Chance(0.75)) _bits.Add(new() { Kind = Kind.Balloon, X = Between(sky.Left + 40, sky.Right - 40), Y = _dock.Side == Side.Bottom ? sky.Bottom - 8 : sky.Bottom, SpeedY = -Between(16, 27), Size = Between(8.5, 12.5), Life = 20, Turn = Between(0, 6), Colour = Balloon() });
+                    if (Chance(3)) Paper(x, top, Balloon());
+                    break;
                 case FluidDock.Theme.Halloween:
                     if (Chance(0.9))
                     {
@@ -199,6 +205,16 @@ public sealed class DecorView : FrameworkElement
         }
     }
 
+    private uint Balloon() => One(0xFF6B8B, 0xFFD54A, 0x64D2FF, 0xB58CFF, 0x7DF0A0, 0xFF9F45);
+
+    /// <summary>Where the mouse is, also beside the dock: this window never gets told.</summary>
+    private Point? Mouse()
+    {
+        if (PresentationSource.FromVisual(this) is null || !Native.GetCursorPos(out var at)) return null;
+        var here = PointFromScreen(new Point(at.X, at.Y));
+        return new(here.X - _offset.X, here.Y - _offset.Y);
+    }
+
     private void Paper(double x, double y, uint colour) => _bits.Add(new() { Kind = Kind.Confetti, X = x, Y = y, SpeedX = Between(-14, 14), SpeedY = Between(38, 70), Size = Between(2.6, 4.4), Life = 9, Turn = Between(0, 6), Colour = colour });
     private void Petal(double x, double y, uint colour) => _bits.Add(new() { Kind = Kind.Petal, X = x, Y = y, SpeedX = Between(-12, 12), SpeedY = Between(22, 42), Size = Between(3, 4.8), Life = 13, Turn = Between(0, 6), Colour = colour });
     private void Glow(double x, Rect sky, uint colour) => _bits.Add(new() { Kind = Kind.Glow, X = x, Y = Between(sky.Top + 20, sky.Bottom), SpeedY = -Between(3, 9), Size = Between(1.6, 3.4), Life = Between(1.6, 3.4), Turn = Between(0, 0.7), Colour = colour });
@@ -206,12 +222,23 @@ public sealed class DecorView : FrameworkElement
     private void Fly(double seconds)
     {
         var sky = Sky;
+        var mouse = _theme == FluidDock.Theme.Birthday ? Mouse() : null;
         for (var i = _bits.Count - 1; i >= 0; i--)
         {
             var b = _bits[i];
             b.Age += seconds;
+            if (b.Kind == Kind.Balloon && b.Age > 0.6 && mouse is { } m && Math.Abs(m.X - b.X) < b.Size && Math.Abs(m.Y - b.Y) < b.Size * 1.2)
+            {
+                _bits.RemoveAt(i);
+                for (var k = 0; k < 14; k++)
+                {
+                    var angle = Math.PI * 2 * k / 14;
+                    _bits.Add(new() { Kind = Kind.Spark, X = b.X, Y = b.Y, SpeedX = Math.Cos(angle) * 80, SpeedY = Math.Sin(angle) * 80, Size = 2.2, Life = 0.6, Colour = k % 3 == 0 ? Balloon() : b.Colour });
+                }
+                continue;
+            }
             if (b.Kind == Kind.Spark) { b.SpeedY += 150 * seconds; b.SpeedX *= 1 - 1.6 * seconds; b.SpeedY *= 1 - 1.6 * seconds; }
-            var sway = b.Kind switch { Kind.Snow => Math.Sin(_time * 1.1 + b.Turn) * 9, Kind.Petal => Math.Sin(_time * 1.7 + b.Turn) * 22, Kind.Confetti => Math.Sin(_time * 2.4 + b.Turn) * 16, _ => 0 };
+            var sway = b.Kind switch { Kind.Snow => Math.Sin(_time * 1.1 + b.Turn) * 9, Kind.Petal => Math.Sin(_time * 1.7 + b.Turn) * 22, Kind.Confetti => Math.Sin(_time * 2.4 + b.Turn) * 16, Kind.Balloon => Math.Sin(_time * 1.2 + b.Turn) * 7, _ => 0 };
             b.X += (b.SpeedX + sway) * seconds;
             b.Y += (b.SpeedY + (b.Kind == Kind.Bat ? Math.Sin(_time * 3 + b.Turn) * 26 : 0)) * seconds;
             _bits[i] = b;
@@ -263,7 +290,7 @@ public sealed class DecorView : FrameworkElement
     {
         FluidDock.Theme.Christmas => Figure.Penguin, FluidDock.Theme.NewYear => Figure.PartyCat, FluidDock.Theme.ChineseNewYear => Figure.Lion,
         FluidDock.Theme.HariRaya => Figure.RayaCat, FluidDock.Theme.Deepavali => Figure.Peacock, FluidDock.Theme.Merdeka => Figure.Tiger,
-        FluidDock.Theme.Halloween => Figure.Ghost, _ => Figure.Frog,
+        FluidDock.Theme.Halloween => Figure.Ghost, FluidDock.Theme.Birthday => Figure.Bear, _ => Figure.Frog,
     };
 
     /// <summary>It walks, rests, falls when the ground goes, is lifted by an icon that grows, and jumps along with an app that starts.</summary>
@@ -376,11 +403,28 @@ public sealed class DecorView : FrameworkElement
                     c.DrawRectangle(Figures.Paint(Faded(b.Colour, fade)), null, new Rect(-b.Size / 2, -b.Size * 0.8, b.Size, b.Size * 1.6));
                     c.Pop();
                     break;
+                case Kind.Balloon:
+                    c.DrawGeometry(null, PenFor(Faded(0xC9CDD6, fade * 0.8), 1), Thread(b, Math.Sin(_time * 1.6 + b.Turn) * 3));
+                    c.DrawEllipse(Figures.Paint(Faded(b.Colour, fade * 0.95)), null, at, b.Size, b.Size * 1.2);
+                    c.DrawEllipse(Figures.Paint(Faded(0xFFFFFF, fade * 0.5)), null, new Point(b.X - b.Size * 0.35, b.Y - b.Size * 0.5), b.Size * 0.2, b.Size * 0.32);
+                    break;
                 case Kind.Bat:
                     DrawBat(c, b, fade);
                     break;
             }
         }
+    }
+
+    private static Geometry Thread(Bit b, double swing)
+    {
+        var line = new StreamGeometry();
+        using (var g = line.Open())
+        {
+            g.BeginFigure(new Point(b.X, b.Y + b.Size * 1.2), false, false);
+            g.QuadraticBezierTo(new Point(b.X + swing, b.Y + b.Size * 1.9), new Point(b.X - swing * 0.6, b.Y + b.Size * 2.7), true, true);
+        }
+        line.Freeze();
+        return line;
     }
 
     /// <summary>Turns, and shows its narrow side now and then.</summary>
@@ -505,12 +549,22 @@ public sealed class DecorView : FrameworkElement
         // The rest hangs from a string: over the bar when the dock is at the bottom, and from its edge everywhere else.
         var each = theme == FluidDock.Theme.Merdeka || theme == FluidDock.Theme.NewYear ? 0.72 : 1.75;
         var hung = Math.Max(3, (int)(length / (_dock.Icon * each)));
+        var words = "";
+        if (theme == FluidDock.Theme.Birthday)
+        {
+            // As much of it as fits with letters that can be read
+            var name = Names.ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+            words = new[] { $"HAPPY BIRTHDAY {name}".Trim(), name, "HAPPY BIRTHDAY" }.FirstOrDefault(w => w.Length > 0 && w.Length * 15 * u <= length) ?? "";
+            hung = words.Length;
+            if (hung == 0) return;
+        }
         double Deep(double share)
         {
             if (!bottom) return _dock.InnerEdge - 1;
             var sag = 4 * share * (1 - share);
             return _dock.InnerEdge - _dock.Icon * (1.75 - 0.42 * sag);
         }
+        double Share(int i) => words.Length > 0 ? 0.5 + (i + 0.5 - hung / 2.0) * Math.Min(1.0 / hung, 24 * u / length) : (i + 0.5) / hung; // letters stay together
         Point Hook(double share) => _dock.ToView(new(left + length * share, Deep(share)));
         if (bottom)
         {
@@ -519,8 +573,8 @@ public sealed class DecorView : FrameworkElement
         }
         for (var i = 0; i < hung; i++)
         {
-            var at = Hook((i + 0.5) / hung);
-            var swing = Math.Sin(_time * 1.6 + i * 0.9) * 7 + (_dock.MouseAlong is { } m && Math.Abs(left + length * (i + 0.5) / hung - m) < _dock.Icon ? Math.Sin(_time * 7) * 7 : 0);
+            var at = Hook(Share(i));
+            var swing = Math.Sin(_time * 1.6 + i * 0.9) * 7 + (_dock.MouseAlong is { } m && Math.Abs(left + length * Share(i) - m) < _dock.Icon ? Math.Sin(_time * 7) * 7 : 0);
             c.PushTransform(new TranslateTransform(at.X, at.Y));
             c.PushTransform(new RotateTransform(swing));
             c.PushTransform(new ScaleTransform(u, u));
@@ -528,6 +582,7 @@ public sealed class DecorView : FrameworkElement
             {
                 case FluidDock.Theme.ChineseNewYear: Lantern(c, i); break;
                 case FluidDock.Theme.HariRaya: Ketupat(c, i); break;
+                case FluidDock.Theme.Birthday: if (words[i] != ' ') Letter(c, words[i], i); break;
                 default: Bunting(c, theme == FluidDock.Theme.Merdeka ? new uint[] { 0xE2323A, 0xFFFFFF, 0x2F5FD0, 0xFFD21F }[i % 4] : new uint[] { 0xFFD54A, 0xFF6B8B, 0x64D2FF, 0xB58CFF, 0x7DF0A0 }[i % 5]); break;
             }
             c.Pop(); c.Pop(); c.Pop();
@@ -536,6 +591,23 @@ public sealed class DecorView : FrameworkElement
 
     private static readonly Geometry Flag = Frozen("M-7,0 L7,0 L0,13 Z"), Flame = Frozen("M0,-9 C4,-4 4.6,0 0,2 C-4.6,0 -4,-4 0,-9 Z"),
         Bowl = Frozen("M-10,-7 Q0,-3.5 10,-7 Q8,1 0,1 Q-8,1 -10,-7 Z"), Diamond = Frozen("M0,5 L10,15 L0,25 L-10,15 Z");
+
+    private static readonly Dictionary<char, Geometry> Letters = [];
+    private static readonly Geometry Pennant = Frozen("M-10,0 L10,0 L10,19 L0,24 L-10,19 Z");
+
+    private static void Letter(DrawingContext c, char letter, int i)
+    {
+        if (!Letters.TryGetValue(letter, out var shape))
+        {
+            var text = new FormattedText(letter.ToString(), System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal), 14, Brushes.White, 1);
+            shape = text.BuildGeometry(new Point(-text.Width / 2, 10.5 - text.Height / 2));
+            shape.Freeze();
+            Letters[letter] = shape;
+        }
+        uint[] colours = [0xFFE8577A, 0xFFE39A1C, 0xFF2F9FD8, 0xFF8C62E0, 0xFF2FAE6B];
+        c.DrawGeometry(Figures.Paint(colours[i % 5]), PenFor(0x30000000, 0.6), Pennant);
+        c.DrawGeometry(Brushes.White, null, shape);
+    }
 
     private static void Bunting(DrawingContext c, uint colour) => c.DrawGeometry(Figures.Paint(0xFF000000 | colour), PenFor(0x30000000, 0.6), Flag);
 

@@ -3,7 +3,7 @@ using System.Windows.Media;
 
 namespace FluidDock;
 
-public enum Figure { Penguin, Snowman, PartyCat, Lion, RayaCat, Peacock, Tiger, Ghost, Frog }
+public enum Figure { Penguin, Snowman, PartyCat, Lion, RayaCat, Peacock, Tiger, Ghost, Frog, Bear }
 
 /// <summary>What a figure is doing. Look is where it looks: -1 left, 1 right.</summary>
 public readonly record struct Pose(double Time, double Step, double Look, bool Greets, double Squash);
@@ -69,6 +69,7 @@ public static class Figures
             case Figure.Peacock: Peacock(c, p); break;
             case Figure.Ghost: Ghost(c, p); break;
             case Figure.Frog: Frog(c, p); break;
+            case Figure.Bear: Bear(c, p); break;
         }
         if (p.Step != 0) c.Pop();
         c.Pop();
@@ -273,6 +274,39 @@ public static class Figures
         P(c, 0x5B3FA8, "M-18,-81 Q-2,-86 16,-80 L6,-108 Q2,-112 -1,-107 Z");
         E(c, 0x5B3FA8, -1, -80.5, 26, 5);
         P(c, 0xF08A24, "M-14,-86 Q0,-89 13,-85 L14.5,-81 Q0,-85 -16,-82 Z");
+        c.Pop();
+    }
+
+    private static void Bear(DrawingContext c, Pose p)
+    {
+        foreach (var s in new[] { -1, 1 }) { E(c, 0xA9714B, s * 13, -5 - Lift(p, s), 10.5, 6.5); E(c, 0xE8C39E, s * 13, -4 - Lift(p, s), 6, 3.6); }
+        E(c, 0xA9714B, 0, -25, 24, 23);
+        E(c, 0xE8C39E, 0, -21, 15, 16);
+        foreach (var s in new[] { -1, 1 }) { E(c, 0xA9714B, s * 21, -82, 9.5, 9.5); E(c, 0xE8A6A0, s * 21, -81, 5.5, 5.5); }
+        E(c, 0xB67D55, 0, -63, 28, 24);
+        E(c, 0xF1D4B4, 0, -54, 13, 10);
+        Eyes(c, p, 12, -66, 4.2);
+        E(c, 0xF5A3A0, -20, -56, 4.5, 3);
+        E(c, 0xF5A3A0, 20, -56, 4.5, 3);
+        E(c, 0x3B2A22, 0, -59, 4.4, 3.2);
+        L(c, 0x3B2A22, 1.6, p.Greets ? "M-5,-52 Q0,-44 5,-52 Z" : "M0,-56 L0,-53 M-5,-52 Q0,-48 5,-52");
+        P(c, 0x4FB4F2, "M-11,-84 L1,-108 L12,-83 Q0,-79 -11,-84 Z");
+        E(c, 0xFFD54A, 1, -108, 4.4, 4.4);
+        // The cake in its paws
+        var up = p.Greets ? -5 + Math.Sin(p.Time * 9) * 3 : 0;
+        c.PushTransform(new TranslateTransform(0, up));
+        R(c, 0xF7F2EA, -23, -19, 46, 4, 2);
+        R(c, 0xF4A6BE, -18, -36, 36, 17, 4);
+        P(c, 0xFFF6F0, "M-18,-32 Q-18,-37 -13,-37 L13,-37 Q18,-37 18,-32 Q15,-26 12,-31 Q8,-24 4,-31 Q0,-25 -4,-31 Q-8,-24 -12,-31 Q-15,-26 -18,-32 Z");
+        foreach (var x in new[] { -9, 0, 9 })
+        {
+            R(c, x == 0 ? 0xFFD54Au : 0x64D2FFu, x - 1.4, -45, 2.8, 9, 1);
+            var flicker = 1 + 0.15 * Math.Sin(p.Time * 13 + x);
+            E(c, 0xFF9A1F, x, -48.5, 2.3, 3.8 * flicker);
+            E(c, 0xFFF0A8, x, -47.8, 1.1, 2 * flicker);
+        }
+        E(c, 0xA9714B, -22, -23, 6.5, 7.5);
+        E(c, 0xA9714B, 22, -23, 6.5, 7.5);
         c.Pop();
     }
 

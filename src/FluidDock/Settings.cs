@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FluidDock;
 
@@ -8,7 +9,20 @@ public enum Side { Bottom, Top, Left, Right }
 public enum ShowWhen { Always, Uncovered, OnHover }
 
 /// <summary>Something the user keeps in the dock. The id is an app ("shell:AppsFolder\…") or the path of a file or folder.</summary>
-public sealed record Pin(string Id, string Name, bool IsApp);
+public sealed record Pin(string Id, string Name, bool IsApp)
+{
+    /// <summary>The apps of a group; null for everything else.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<Pin>? Items { get; init; }
+}
+
+/// <summary>A dock for one purpose, such as work. The pins of the one in use are in <see cref="Settings.Pins"/>.</summary>
+public sealed class Profile
+{
+    public string Name { get; set; } = "";
+    public List<Pin> Pins { get; set; } = [];
+}
+
+public sealed record Birthday(string Name, int Day, int Month);
 
 /// <summary>User settings in %APPDATA%\FluidDock.</summary>
 public sealed class Settings
@@ -35,6 +49,64 @@ public sealed class Settings
     /// <summary>"Auto" goes by the calendar, "Off" has none, and anything else is the name of a theme.</summary>
     public string Theme { get; set; } = Festivals.Auto;
     public bool ThemeFigure { get; set; } = true;
+    public List<Birthday> Birthdays { get; set; } = [];
+    /// <summary>Pictures of the open windows above an icon.</summary>
+    public bool Previews { get; set; } = true;
+    /// <summary>Folders open above the dock instead of in File Explorer.</summary>
+    public bool FoldersInDock { get; set; } = true;
+    public bool Numbers { get; set; } = true;
+    /// <summary>Empty as long as there is only one dock.</summary>
+    public List<Profile> Profiles { get; set; } = [];
+    public string Profile { get; set; } = "";
+
+    private int Current => Profiles.FindIndex(p => Same(p.Name, Profile));
+    private static bool Same(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A name that is not taken yet.</summary>
+    private string Free(string name)
+    {
+        var free = name;
+        for (var i = 2; Profiles.Any(p => Same(p.Name, free)); i++) free = $"{name} {i}";
+        return free;
+    }
+
+    /// <summary>A new one starts with what is in the dock now.</summary>
+    public string AddProfile(string name)
+    {
+        if (Profiles.Count == 0) { Profiles.Add(new() { Name = "Main", Pins = [.. Pins ?? []] }); Profile = "Main"; }
+        name = Free(name.Trim() is { Length: > 0 } given ? given : "Profile");
+        Profiles.Add(new() { Name = name, Pins = [.. Pins ?? []] });
+        return name;
+    }
+
+    public bool UseProfile(string name)
+    {
+        if (Profiles.Find(p => Same(p.Name, name)) is not { } next || Same(next.Name, Profile)) return false;
+        if (Current is >= 0 and var i) Profiles[i].Pins = [.. Pins ?? []];
+        (Profile, Pins) = (next.Name, [.. next.Pins]);
+        return true;
+    }
+
+    public string RenameProfile(string from, string to)
+    {
+        if (Profiles.Find(p => Same(p.Name, from)) is not { } it || to.Trim() is not { Length: > 0 } name || it.Name == name) return from;
+        var current = Same(from, Profile);
+        it.Name = "";
+        it.Name = Free(name);
+        if (current) Profile = it.Name;
+        return it.Name;
+    }
+
+    /// <summary>Not the one in use. With one left there are no profiles any more.</summary>
+    public void RemoveProfile(string name)
+    {
+        if (Same(name, Profile)) return;
+        Profiles.RemoveAll(p => Same(p.Name, name));
+        if (Profiles.Count == 1) { Profiles.Clear(); Profile = ""; }
+    }
+
+    /// <summary>Kept in this dock or in that of another profile.</summary>
+    public bool Keeps(string id) => Groups.Flat(Pins ?? []).Concat(Profiles.Where((_, i) => i != Current).SelectMany(p => Groups.Flat(p.Pins))).Any(p => Same(p.Id, id));
 
     public Side Side() => Enum.TryParse<Side>(Position, true, out var side) && Enum.IsDefined(side) ? side : FluidDock.Side.Bottom;
     public ShowWhen When() => Enum.TryParse<ShowWhen>(Show, true, out var when) && Enum.IsDefined(when) ? when : ShowWhen.Uncovered;
@@ -62,7 +134,13 @@ public sealed class Settings
     public static Settings Parse(string json)
     {
         var (s, start) = (JsonSerializer.Deserialize<Settings>(json) ?? new(), new Settings());
-        s.Pins = s.Pins?.Where(p => p is { Id.Length: > 0, Name: not null }).DistinctBy(p => p.Id.ToLowerInvariant()).ToList();
+        s.Pins = s.Pins is null ? null : Groups.Clean(s.Pins);
+        s.Profiles = (s.Profiles ?? []).Where(p => p is { Name.Length: > 0 }).DistinctBy(p => p.Name.ToLowerInvariant()).ToList();
+        foreach (var p in s.Profiles) p.Pins = Groups.Clean(p.Pins ?? []);
+        s.Profile ??= "";
+        if (s.Profiles.Count == 1) s.Profiles.Clear();
+        if (s.Profiles.Count == 0) s.Profile = ""; else if (s.Current < 0) s.Profile = s.Profiles[0].Name;
+        s.Birthdays = (s.Birthdays ?? []).Where(b => b is { Name: not null } && Festivals.IsDay(b.Day, b.Month)).ToList();
         s.IconSize = Math.Clamp(s.IconSize, SmallestIcon, LargestIcon);
         s.Zoom = Math.Clamp(s.Zoom, 1, LargestZoom);
         s.Position ??= start.Position;

@@ -33,6 +33,7 @@ static class Program
             case "sides": Live.Sides(args[1], args[2], int.Parse(args[3])); break;
             case "cover": Live.Cover(args[1], args[2]); break;
             case "theme": Live.Theme(args[1], args[2], int.Parse(args[3])); break;
+            case "features": Live.Features(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
             default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
         }
@@ -112,6 +113,18 @@ static class Program
         Run(view, 2);
         view.Rise(false); Run(view, 0.12); Shot(view, "sinking"); Run(view, 1.5);
         view.Rise(true); foreach (var ms in new[] { 60, 60, 80, 150 }) { Run(view, ms / 1000.0); Shot(view, "rising"); }
+        // Numbers, a group and a profile, and an app held over another one
+        var more = View(black, apps);
+        var members = more.Tiles.Where(t => t.Kind == TileKind.App).Take(5).ToList();
+        foreach (var t in members) t.Shown = Apps.PictureAsync(t.Id, 100).Result;
+        var set = new Tile { Kind = TileKind.Group, Key = "g", Name = "Tools", Pinned = true, Members = members }; more.PaintGroup(set);
+        var work = new Tile { Kind = TileKind.Profile, Key = "p", Name = "Work" }; more.PaintProfile(work, 1);
+        var all = more.Tiles.ToList(); all.Insert(1, work); all.Insert(4, set);
+        more.Arrange(all); (all[2].Badge, all[3].Badge, all[4].Badge) = (3, 12, 120); more.Settle(); Shot(more, "numbers-group");
+        more.MouseAt(new Point(set.Middle, 230)); Run(more, 1); Shot(more, "numbers-hover");
+        more.MouseAt(null); Run(more, 1.5);
+        more.DragStart(all[6], new Point(all[6].Middle, 220)); more.DragTo(new Point(all[5].Middle + 8, 215)); more.Into = all[5]; Run(more, 0.6); Shot(more, "into");
+        more.DragInto(all[5]); Run(more, 0.12); Shot(more, "swallowed");
         Shot(View(new(Look.Parse("#0B5A7A")!.Value, BarShape.Round, BarFinish.Gradient), apps), "round-ocean");
         var edge = View(new(Look.Parse("#F4F4F7")!.Value, BarShape.Edge, BarFinish.Solid), apps);
         edge.MouseAt(new Point(edge.Tiles[6].Middle, 230)); Run(edge, 1); Shot(edge, "edge-white");
@@ -133,12 +146,19 @@ static class Program
             picture.Render(back); picture.Render(root);
             using var to = File.Create(Path.Combine(folder, name + ".png")); var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(picture) } }; png.Save(to);
         }
-        var settings = new SettingsWindow(new Settings(), () => { });
+        var settings = new SettingsWindow(new Settings { Birthdays = [new("Mia", 14, 3)], Profile = "Work", Profiles = [new() { Name = "Work" }, new() { Name = "Home" }] }, () => { });
         Shot(settings, "settings-dock");
         ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[1]).IsChecked = true;
         Shot(settings, "settings-look");
         ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[2]).IsChecked = true;
         Shot(settings, "settings-themes");
+        ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[3]).IsChecked = true;
+        Shot(settings, "settings-profiles");
+        var black = new Look(Colors.Black, BarShape.Dock, BarFinish.Glass);
+        Tile Of(InstalledApp a, bool open) => new() { Kind = TileKind.App, Key = a.Id, Id = a.Id, Name = a.Name, Shown = Apps.PictureAsync(a.Id, 100).Result, Windows = open ? [new(0, a.Name, null, null, null)] : [] };
+        var some = Apps.ListAsync().Result.Where(a => a.Name is "Excel" or "Word" or "Notepad" or "Calculator" or "Paint").ToList();
+        Shot(new GroupWindow(black, new Tile { Kind = TileKind.Group, Key = "g", Name = "Office", Members = some.Select((a, i) => Of(a, i == 0)).ToList() }, _ => { }, _ => { }, _ => { }), "group");
+        Shot(new FolderWindow(black, Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Windows", 60), "folder");
         Shot(new MenuWindow([new("Untitled - Notepad", "\uE737", () => { }), null, new("Open another", "\uE8A7", () => { }), new("Remove from Dock", "\uE77A", () => { })], new Look(Look.Parse("#F3C6D3")!.Value, BarShape.Dock, BarFinish.Glass)), "menu-rose");
         app.Shutdown();
     }
@@ -154,7 +174,7 @@ static class Program
             var upright = side is Side.Left or Side.Right;
             var size = upright ? new Size(330, 900) : new Size(1000, 330);
             view.Side = side; view.Measure(size); view.Arrange(new Rect(size)); view.Settle();
-            var decor = new DecorView(view) { Theme = theme };
+            var decor = new DecorView(view) { Theme = theme, Names = "Aisyah" };
             decor.Measure(size); decor.Arrange(new Rect(size));
             if (mouse) view.MouseAt(new Point(view.Tiles[5].Middle, view.Depth - 30));
             for (var i = 0; i < 9 * 30; i++) { view.Advance(1 / 30.0); decor.Advance(1 / 30.0); }
@@ -280,6 +300,48 @@ static class Program
         Check("festivals that meet take turns", new[] { On(2027, 10, 28), On(2027, 10, 29) }.Order().SequenceEqual([Theme.Deepavali, Theme.Halloween]));
         Check("every day of twenty years works", Enumerable.Range(0, 7300).All(i => { _ = Festivals.On(new DateOnly(2026, 1, 1).AddDays(i)); return true; }));
         Check("the next one is known", Festivals.Next(new(2026, 12, 28)) is (Theme.NewYear, var from) && from == new DateOnly(2026, 12, 31));
+
+        // Groups
+        List<Pin> Four() => [new("a", "A", true), new("b", "B", true), new("c", "C", true), new("f", "F", false)];
+        var pins = Four();
+        var group = Groups.Join(pins, pins[2], "a")!;
+        Check("two apps become a group in the place of the first", pins.Count == 3 && pins[0].Id == group && pins[0].Items!.Select(p => p.Id).SequenceEqual(["a", "c"]) && pins[1].Id == "b");
+        Groups.Join(pins, pins[1], group);
+        Check("a third joins it", pins.Count == 2 && pins[0].Items!.Count == 3 && Groups.Flat(pins).Count() == 4);
+        Check("files and groups do not go into apps", Groups.Join(pins, new("x", "X", true), "f") is null && Groups.Join(pins, pins[0], "b") is null);
+        Groups.Remove(pins, "a"); Groups.Remove(pins, "c");
+        Check("the last one stands alone again", pins[0] is { Id: "b", Items: null } && pins.Count == 2);
+        pins = Four(); group = Groups.Join(pins, pins[0], "b")!; Groups.Split(pins, group);
+        Check("separating brings all back", pins.Select(p => p.Id).SequenceEqual(["b", "a", "c", "f"]));
+        var damaged = Settings.Parse("""{"Pins":[{"Id":"group:1","Name":"G","IsApp":true,"Items":[{"Id":"a","Name":"A","IsApp":true},null]},{"Id":"group:2","Name":"H","IsApp":true},{"Id":"a","Name":"A","IsApp":true}],"Profiles":[null,{"Name":"Only"}],"Birthdays":[{"Name":"X","Day":31,"Month":2},{"Name":"Y","Day":29,"Month":2}]}""");
+        Check("damaged groups, profiles and birthdays are repaired", damaged.Pins!.Count == 1 && damaged.Pins[0].Id == "a" && damaged.Profiles.Count == 0 && damaged.Birthdays.Count == 1);
+
+        // Profiles
+        var two = new Settings { Pins = Four() };
+        var work = two.AddProfile("Work");
+        two.UseProfile(work); two.Pins!.RemoveAt(0); two.UseProfile("main");
+        var again = Settings.Parse(System.Text.Json.JsonSerializer.Serialize(two));
+        Check("each profile has its own apps, also after a restart", again is { Profile: "Main", Pins.Count: 4 } && again.UseProfile("Work") && again.Pins!.Count == 3);
+        Check("an app of another profile is still kept", again.Keeps("a") && !again.Pins!.Any(p => p.Id == "a"));
+        Check("names stay different", again.RenameProfile("Main", "work") == "work 2" && again.AddProfile("Work") == "Work 3");
+        again.RemoveProfile("Work"); var kept = again.Profiles.Count; again.RemoveProfile("work 2"); again.RemoveProfile("Work 3");
+        Check("the one in use cannot go; with one left there are none", kept == 3 && again.Profiles.Count == 0 && again.Pins!.Count == 3);
+
+        // Birthdays and numbers
+        List<Birthday> born = [new("Mia", 14, 3), new("Leo", 29, 2)];
+        Check("a birthday goes before the calendar", Festivals.Chosen("Auto", new(2027, 3, 14), born) == Theme.Birthday && Festivals.Chosen("Off", new(2027, 3, 14), born) is null && Festivals.Chosen("Auto", new(2027, 7, 1), born) is null);
+        Check("29 February comes every year", Festivals.BirthdaysOn(born, new(2027, 2, 28)).Count == 1 && Festivals.BirthdaysOn(born, new(2028, 2, 28)).Count == 0 && Festivals.BirthdaysOn(born, new(2028, 2, 29)).Count == 1);
+        Check("days are read", Festivals.ParseDay("14/3") == (14, 3) && Festivals.ParseDay("14-03-2019") == (14, 3) && Festivals.ParseDay("3/14") is null && Festivals.ParseDay("x") is null);
+        Check("numbers in titles", Badges.InTitle("(3) WhatsApp") == 3 && Badges.InTitle("(99+) Chat") == 99 && Badges.InTitle("Copy (2).txt") == 0 && Badges.InTitle("(draft) x") == 0 && Badges.InTitle("(2)") == 0);
+
+        // Folders
+        var folder = Directory.CreateTempSubdirectory("dockcheck");
+        for (var i = 0; i < 70; i++) File.WriteAllText(Path.Combine(folder.FullName, $"{i}.txt"), "");
+        File.SetLastWriteTimeUtc(Path.Combine(folder.FullName, "7.txt"), DateTime.UtcNow.AddHours(1));
+        File.SetAttributes(Path.Combine(folder.FullName, "8.txt"), FileAttributes.Hidden);
+        var listed = FolderWindow.Read(folder.FullName);
+        Check("a folder shows the newest first, without hidden files", listed is { All: 69, Entries.Count: FolderWindow.Most } && listed.Value.Entries[0].Name == "7.txt" && FolderWindow.Read(folder.FullName + "none") is null);
+        folder.Delete(true);
 
         Check("broken settings still open", Settings.Parse("{\"IconSize\":9999,\"Zoom\":-3,\"Pins\":[null,{\"Id\":\"\",\"Name\":\"x\"},{\"Id\":\"a\",\"Name\":\"A\"},{\"Id\":\"A\",\"Name\":\"B\"}],\"BarShape\":null,\"Show\":\"nonsense\"}")
             is { IconSize: 80, Zoom: 1, Pins.Count: 1, BarShape: "Dock" } s && s.When() == ShowWhen.Uncovered);

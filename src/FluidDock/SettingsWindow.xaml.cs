@@ -12,12 +12,14 @@ public partial class SettingsWindow : Window
 {
     private readonly Settings _settings;
     private readonly Action _changed;
+    private readonly Action<string>? _useProfile;
+    private Action _explainTheme = () => { };
     private int _page;
 
-    public SettingsWindow(Settings settings, Action changed)
+    public SettingsWindow(Settings settings, Action changed, Action<string>? useProfile = null)
     {
         InitializeComponent();
-        (_settings, _changed) = (settings, changed);
+        (_settings, _changed, _useProfile) = (settings, changed, useProfile);
         SourceInitialized += (_, _) => Native.DarkTitleBar(new WindowInteropHelper(this).Handle);
 
         // A slider sends many values while it moves; the disk and the dock need only a few of them.
@@ -42,6 +44,13 @@ public partial class SettingsWindow : Window
         Choices(ScreenChoices, [("Goes where I call it", true), ("Stays on one screen", false)], _settings.FollowMouse, v => _settings.FollowMouse = v);
         Choices(TaskbarChoices, [("Leave as it is", false), ("Hide", true)], _settings.HideTaskbar, v => _settings.HideTaskbar = v);
 
+        Choices(PreviewChoices, [("Show", true), ("Hide", false)], _settings.Previews, v => _settings.Previews = v);
+        Choices(FolderChoices, [("Open above the dock", true), ("Open in File Explorer", false)], _settings.FoldersInDock, v => _settings.FoldersInDock = v);
+        Choices(NumberChoices, [("Show", true), ("Hide", false)], _settings.Numbers, v => { _settings.Numbers = v; ExplainNumbers(); });
+        ExplainNumbers();
+        ShowProfiles();
+        ShowBirthdays();
+
         var look = FluidDock.Look.From(_settings);
         Choices(ShapeChoices, [("Dock", BarShape.Dock), ("Round", BarShape.Round), ("Attached to the edge", BarShape.Edge)], look.Shape, v => _settings.BarShape = v.ToString());
         Choices(FinishChoices, [("See-through", BarFinish.Glass), ("Solid", BarFinish.Solid), ("Gradient", BarFinish.Gradient)], look.Finish, v => _settings.BarFinish = v.ToString());
@@ -51,10 +60,11 @@ public partial class SettingsWindow : Window
         {
             var today = DateOnly.FromDateTime(DateTime.Now);
             var next = Festivals.Next(today) is { } n ? $" Next: {Festivals.Name(n.Theme)}, from {n.From.ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)}." : "";
-            ThemeHelp.Text = _settings.Theme == Festivals.Auto ? $"Today: {(Festivals.On(today) is { } now ? Festivals.Name(now) : "no festival")}.{next}" : "";
+            ThemeHelp.Text = _settings.Theme == Festivals.Auto ? $"Today: {(Festivals.BirthdaysOn(_settings.Birthdays, today) is { Count: > 0 } who ? $"birthday of {string.Join(" & ", who)}" : Festivals.On(today) is { } now ? Festivals.Name(now) : "no festival")}.{next}" : "";
             ThemeHelp.Visibility = ThemeHelp.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         ExplainTheme();
+        _explainTheme = ExplainTheme;
         Choices(ThemeChoices, [("By the calendar", Festivals.Auto), ("Off", Festivals.Off), .. Enum.GetValues<Theme>().Select(t => (Festivals.Name(t), t.ToString()))],
             _settings.Theme, v => { _settings.Theme = v; ExplainTheme(); });
         Choices(FigureChoices, [("Show", true), ("Hide", false)], _settings.ThemeFigure, v => _settings.ThemeFigure = v);
@@ -80,6 +90,95 @@ public partial class SettingsWindow : Window
             choice.Checked += (_, _) => { choose(value); _changed(); };
             panel.Children.Add(choice);
         }
+    }
+
+    public void ShowPage(string name) { foreach (RadioButton page in Pages.Children) if (page.Content as string == name) page.IsChecked = true; }
+
+    private void ExplainNumbers()
+    {
+        var allowed = Badges.Allowed;
+        NumberHelp.Text = allowed == true
+            ? "How many notifications an app has waiting. Only the count is used, never what they say."
+            : "From apps that write a number in the title of their window. Windows does not let Fluid Dock count notifications yet.";
+        NumberAsk.Visibility = allowed != true && _settings.Numbers ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void NumberAsk_Click(object sender, RoutedEventArgs e)
+    {
+        try { await Windows.UI.Notifications.Management.UserNotificationListener.Current.RequestAccessAsync(); }
+        catch (Exception) { } // a Windows without it; the text below stays as it is
+        ExplainNumbers();
+        if (Badges.Allowed != true) NumberHelp.Text = "Windows said no. It can be changed in Windows Settings, Privacy & security, Notifications.";
+        _changed();
+    }
+
+    // ---- Profiles ----
+
+    public void ShowProfiles()
+    {
+        ProfileList.Children.Clear();
+        foreach (var profile in _settings.Profiles)
+        {
+            var current = profile.Name == _settings.Profile;
+            var name = new TextBox { Text = profile.Name, MaxLength = 24, Padding = new(6, 5, 6, 5), Style = (Style)FindResource("Field"), Background = (Brush)FindResource("Soft"), VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(name, "Name of the profile");
+            void Rename() { if (_settings.Profiles.Contains(profile) && name.Text != profile.Name) { name.Text = _settings.RenameProfile(profile.Name, name.Text); _changed(); } }
+            name.LostKeyboardFocus += (_, _) => Rename();
+            name.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) Rename(); };
+            var use = new Button { Content = current ? "In use" : "Use", IsEnabled = !current, Margin = new(8, 0, 0, 0), Style = (Style)FindResource("Chip") };
+            use.Click += (_, _) => { Rename(); _useProfile?.Invoke(profile.Name); };
+            var delete = new Button { Content = "Delete", IsEnabled = !current, Margin = new(8, 0, 0, 0), Style = (Style)FindResource("Chip"), ToolTip = "The apps themselves stay on the PC" };
+            delete.Click += (_, _) =>
+            {
+                if (delete.Content as string == "Delete") { delete.Content = "Really delete?"; return; }
+                _settings.RemoveProfile(profile.Name);
+                ShowProfiles();
+                _changed();
+            };
+            delete.LostKeyboardFocus += (_, _) => delete.Content = "Delete";
+            Row(ProfileList, name, use, delete);
+        }
+    }
+
+    private static void Row(Panel list, UIElement wide, params UIElement[] right)
+    {
+        var row = new DockPanel { Margin = new(0, 0, 0, 9) };
+        foreach (var part in right.Reverse()) { DockPanel.SetDock(part, Dock.Right); row.Children.Add(part); }
+        row.Children.Add(wide);
+        list.Children.Add(row);
+    }
+
+    private void AddProfile_Click(object sender, RoutedEventArgs e)
+    {
+        _settings.AddProfile("Profile");
+        ShowProfiles();
+        _changed();
+    }
+
+    // ---- Birthdays ----
+
+    private void ShowBirthdays()
+    {
+        BirthdayList.Children.Clear();
+        foreach (var birthday in _settings.Birthdays.OrderBy(b => b.Month).ThenBy(b => b.Day))
+        {
+            var text = new TextBlock { Text = $"{birthday.Name}, {new DateTime(2024, birthday.Month, birthday.Day).ToString("d MMMM", System.Globalization.CultureInfo.InvariantCulture)}", VerticalAlignment = VerticalAlignment.Center, Margin = new(2, 0, 0, 0) };
+            var remove = new Button { Content = "Remove", Style = (Style)FindResource("Chip") };
+            AutomationProperties.SetName(remove, $"Remove {birthday.Name}");
+            remove.Click += (_, _) => { _settings.Birthdays.Remove(birthday); ShowBirthdays(); _explainTheme(); _changed(); };
+            Row(BirthdayList, text, remove);
+        }
+    }
+
+    private void AddBirthday_Click(object sender, RoutedEventArgs e)
+    {
+        if (BirthdayName.Text.Trim() is not { Length: > 0 } name) { BirthdayName.Focus(); return; }
+        if (Festivals.ParseDay(BirthdayDay.Text) is not var (day, month)) { BirthdayHelp.Text = "Write the day and then the month, for example 14/3."; BirthdayDay.Focus(); return; }
+        _settings.Birthdays.Add(new(name, day, month));
+        BirthdayName.Text = BirthdayDay.Text = "";
+        ShowBirthdays();
+        _explainTheme();
+        _changed();
     }
 
     private void ShowColours()

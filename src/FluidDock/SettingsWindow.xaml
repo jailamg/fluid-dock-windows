@@ -43,6 +43,7 @@
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE75A;" Content="Dock" Checked="Page_Checked"/>
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE790;" Content="Look" Checked="Page_Checked"/>
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE706;" Content="Themes" Checked="Page_Checked"/>
+                    <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE77B;" Content="Profiles" Checked="Page_Checked"/>
                     <RadioButton Style="{StaticResource NavItem}" Height="38" FontSize="13.5" Tag="&#xE713;" Content="General" Checked="Page_Checked"/>
                 </StackPanel>
             </Grid>
@@ -74,6 +75,19 @@
                         <StackPanel>
                             <TextBlock Text="Open apps that are not kept in the dock" Style="{StaticResource Heading}"/>
                             <WrapPanel x:Name="OpenChoices"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Pictures of open windows" Style="{StaticResource Heading}"/>
+                            <WrapPanel x:Name="PreviewChoices"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="Hold the mouse on an open app to see its windows, and click one to go there."/>
+                            <TextBlock Text="Folders" Style="{StaticResource Heading}" Margin="0,16,0,10"/>
+                            <WrapPanel x:Name="FolderChoices"/>
+                            <TextBlock Text="Numbers on the icons" Style="{StaticResource Heading}" Margin="0,16,0,10"/>
+                            <WrapPanel x:Name="NumberChoices"/>
+                            <TextBlock x:Name="NumberHelp" Style="{StaticResource Help}" Margin="0,9,0,0"/>
+                            <Button x:Name="NumberAsk" Style="{StaticResource Chip}" Content="Ask Windows for access…" HorizontalAlignment="Left" Margin="0,8,0,0" Click="NumberAsk_Click"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Group}">
@@ -127,6 +141,32 @@
                             <TextBlock Text="Characters" Style="{StaticResource Heading}"/>
                             <WrapPanel x:Name="FigureChoices"/>
                             <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="With the dock at the bottom the character walks on it. Bring the mouse close to be greeted."/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Birthdays" Style="{StaticResource Heading}"/>
+                            <StackPanel x:Name="BirthdayList"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel><TextBlock Text="Name" Style="{StaticResource Help}" Margin="2,0,0,4"/><TextBox x:Name="BirthdayName" Style="{StaticResource Field}" Background="{StaticResource Soft}" Padding="6,5" MaxLength="30" AutomationProperties.Name="Name"/></StackPanel>
+                                <StackPanel Grid.Column="1" Margin="8,0"><TextBlock Text="Day/month" Style="{StaticResource Help}" Margin="2,0,0,4"/><TextBox x:Name="BirthdayDay" Style="{StaticResource Field}" Background="{StaticResource Soft}" Padding="6,5" MaxLength="10" ToolTip="For example 14/3" AutomationProperties.Name="Day and month"/></StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource Chip}" Content="Add" VerticalAlignment="Bottom" Click="AddBirthday_Click" AutomationProperties.Name="Add birthday"/>
+                            </Grid>
+                            <TextBlock x:Name="BirthdayHelp" Style="{StaticResource Help}" Margin="0,9,0,0" Text="With the theme by the calendar, the dock has cake, balloons and the name on that day. Burst the balloons with the mouse. Names stay on this PC."/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False" Visibility="Collapsed">
+                <StackPanel Margin="24,20">
+                    <TextBlock Text="Profiles" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="A dock for work and one for home, each with its own apps, groups and folders. A round button in the dock goes to the next one; the mouse wheel on it does too." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <StackPanel x:Name="ProfileList"/>
+                            <Button Style="{StaticResource Chip}" Content="Add a profile" HorizontalAlignment="Left" Click="AddProfile_Click"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="A new profile starts with what is in the dock now. Size, colour and theme are the same for all."/>
                         </StackPanel>
                     </Border>
                 </StackPanel>

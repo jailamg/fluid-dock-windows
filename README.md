@@ -13,12 +13,17 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 - **Starts with apps that are on the PC**: File Explorer, your browser, Store, Notepad, Calculator, Terminal, Settings, plus Downloads and the Recycle Bin.
 - **Add apps**: open *All apps* (the first icon) and press **+**, drag an app from there, or drop a program, shortcut, file or folder on the dock.
 - **Change the order** by dragging. **Remove** by dragging an icon away from the dock, or with a right click.
+- **See the windows of an app** by holding the mouse on its icon: live pictures, a click to go there, and an X to close one.
+- **Folders open above the dock**, newest files first. Open them there, or drag them to another app. Shift+click opens File Explorer.
+- **Groups**: hold an app over another one until it says *Make a group*. Click the group to open its apps, to rename it or to take one out.
+- **Profiles**: a dock for work and one for home, changed with one click on the round button. Add them in Settings.
+- **Numbers** on the icons: how many notifications an app has waiting. What they say is never read.
 - **Open apps** have a dot under them. Others that are open appear after the line; *Keep in Dock* in the right-click menu makes them stay.
 - **Click** opens an app or brings it to the front. Click again to put it away, or to go to its next window. Shift+click or middle click opens another one.
 - **Drop files** on an app to open them with it, or on the Recycle Bin.
 - **Gets out of the way** when a window needs the room; the edge of the screen calls it back. Hold the mouse at the middle of the same edge on another screen to move it there.
 - **Lies on any edge**: bottom, top, left or right.
-- **Themes for festivals**: Christmas, New Year, Chinese New Year, Hari Raya, Deepavali, Merdeka and Halloween come by themselves on their days, each with a character that walks on the dock. Rain can be chosen at any time. The mouse goes through all of it.
+- **Themes for festivals**: Christmas, New Year, Chinese New Year, Hari Raya, Deepavali, Merdeka and Halloween come by themselves on their days, each with a character that walks on the dock. Rain can be chosen at any time. On **birthdays** you enter there is cake, a banner with the name, and balloons that burst under the mouse. The mouse goes through all of it.
 - **Settings**: position, theme, icon size, zoom, when it shows, colour, shape, finish, hiding the Windows taskbar, and starting with Windows.
 
 ![Christmas and Chinese New Year](docs/themes.png)
@@ -29,8 +34,8 @@ The dates of Deepavali are built in until 2035; Hari Raya can differ by a day fr
 
 ## Not in this version
 
-Windows are not minimised into it, folders open in File Explorer instead of fanning out,
-and there are no badges with numbers. Files cannot be dropped on Store apps.
+Windows are not minimised into it, and Windows gives no list of the real badge numbers of apps:
+the dock counts notifications that came since the app was last in front, and reads a "(3)" at the start of a window title. Files cannot be dropped on Store apps.
 
 ## Build
 
@@ -38,7 +43,7 @@ Needs the .NET 10 SDK. `publish.ps1` makes one exe, `dist\FluidDock.exe`, that r
 Settings are in `%APPDATA%\FluidDock`.
 
 `tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>`, `themes <folder>`, `figures <folder>` and `windows <folder>` run quietly.
-`cover`, `taskbar`, `theme`, `sides`, `menu` and `live` start the real app; the last three use the mouse for up to a minute, once nobody has used the PC for a while.
+`cover`, `taskbar`, `theme`, `sides`, `menu`, `features` and `live` start the real app; the last four use the mouse for up to a minute, once nobody has used the PC for a while.
 
 ## Licence
 

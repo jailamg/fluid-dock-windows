@@ -157,6 +157,30 @@ internal static unsafe partial class Native
     public static string Class(nint hwnd) { var t = stackalloc char[128]; return new string(t, 0, GetClassName(hwnd, t, 128)); }
     public static Box Frame(nint hwnd) { Box b; return DwmGetWindowAttribute(hwnd, 9, &b, sizeof(Box)) == 0 ? b : default; }
 
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmRegisterThumbnail(nint on, nint of, out nint thumbnail);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmUnregisterThumbnail(nint thumbnail);
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmQueryThumbnailSourceSize(nint thumbnail, out Spot size);
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    private struct ThumbnailPlace { public uint What; public Box To, From; public byte Opacity; public int Visible, ClientOnly; }
+
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmUpdateThumbnailProperties(nint thumbnail, in ThumbnailPlace place);
+
+    /// <summary>A live picture of another window, which Windows draws on one of ours.</summary>
+    public static (nint Thumbnail, int Width, int Height)? Thumbnail(nint on, nint of) =>
+        DwmRegisterThumbnail(on, of, out var thumbnail) != 0 ? null : DwmQueryThumbnailSourceSize(thumbnail, out var size) == 0 ? (thumbnail, size.X, size.Y) : (thumbnail, 0, 0);
+
+    public static void PlaceThumbnail(nint thumbnail, Box to, byte opacity) =>
+        DwmUpdateThumbnailProperties(thumbnail, new ThumbnailPlace { What = 1 | 4 | 8, To = to, Opacity = opacity, Visible = 1 });
+
+    public static void ForgetThumbnail(nint thumbnail) => DwmUnregisterThumbnail(thumbnail);
+
     /// <summary>The windows that the Windows taskbar would show too.</summary>
     public static bool BelongsInDock(nint hwnd)
     {

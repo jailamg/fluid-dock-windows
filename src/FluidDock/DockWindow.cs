@@ -29,6 +29,8 @@ public sealed class DockWindow : Window
     private LauncherWindow? _launcher;
     private SettingsWindow? _settingsWindow;
     private DecorWindow? _decor;
+    private PreviewWindow? _preview;
+    private Sheet? _sheet; // an open folder or group
     private DateOnly _day;
 
     public DockWindow(Settings settings)
@@ -42,19 +44,22 @@ public sealed class DockWindow : Window
         ReadSettings();
 
         _hover.Tick += (_, _) => { _hover.Stop(); _engaged = MouseHere; ShowOrHide(); };
+        _previewTimer.Tick += (_, _) => { _previewTimer.Stop(); ShowPreview(); };
+        _intoTimer.Tick += (_, _) => { _intoTimer.Stop(); if (_dragging && !_view.DraggedOff) _view.Into = _over; };
         MouseEnter += (_, _) => Consider(_view.Risen ? 1 : 130); // a short wait, so that passing the edge does not call it
-        MouseLeave += (_, _) => { if (!_pressing) _view.MouseAt(null); Consider(420); };
+        MouseLeave += (_, _) => { if (!_pressing) _view.MouseAt(null); WantPreview(null); Consider(420); };
         PreviewMouseMove += OnMove;
         PreviewMouseLeftButtonDown += OnDown;
         PreviewMouseLeftButtonUp += OnUp;
         PreviewMouseRightButtonUp += (_, e) => OpenMenu(_view.TileAt(At(e).X));
-        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && _view.TileAt(At(e).X) is { Kind: TileKind.App } t) Start(t); };
+        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && _view.TileAt(At(e).X) is { } t) { if (t.Kind == TileKind.App) Start(t); else if (t.Kind == TileKind.File) Open(t, t.Id); } };
         LostMouseCapture += (_, _) => { if (_dragging) FinishDrag(false); _pressing = false; };
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
         DragLeave += (_, _) => { RemoveGap(); Consider(420); };
         Drop += OnDrop;
 
+        PreviewMouseWheel += (_, e) => { if (_view.TileAt(At(e).X) is { Kind: TileKind.Launcher or TileKind.Profile }) NextProfile(e.Delta < 0 ? 1 : -1); };
         _pictureTimer.Tick += (_, _) => { _pictureTimer.Stop(); _picturePixels = PicturePixels; Load(); };
         SourceInitialized += OnSource;
         Loaded += (_, _) => { ShowTheme(); Sync(); ShowOrHide(); _watcher.Start(); };
@@ -62,7 +67,7 @@ public sealed class DockWindow : Window
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 
         _watcher.Changed += seen => Dispatcher.BeginInvoke(() => { _seen = seen; Sync(); ShowOrHide(); });
-        _watcher.AskedElsewhere += spot => Dispatcher.BeginInvoke(() => { if (_settings.FollowMouse && !_dragging && _menu is null && _launcher is null) GoTo(spot); });
+        _watcher.AskedElsewhere += spot => Dispatcher.BeginInvoke(() => { if (_settings.FollowMouse && !_dragging && _menu is null && _launcher is null && _sheet is null) GoTo(spot); });
         _watcher.Tick += () => Dispatcher.BeginInvoke(OnTick);
     }
 
@@ -140,7 +145,7 @@ public sealed class DockWindow : Window
     private void ShowTheme()
     {
         _day = DateOnly.FromDateTime(DateTime.Now);
-        var theme = Festivals.Chosen(_settings.Theme, _day);
+        var theme = Festivals.Chosen(_settings.Theme, _day, _settings.Birthdays);
         if (theme is not null && _decor is null)
         {
             _decor = new DecorWindow(_view);
@@ -148,7 +153,7 @@ public sealed class DockWindow : Window
             if (_outOfSight) Native.SetVisible(new WindowInteropHelper(_decor).Handle, false);
             PlaceTheme();
         }
-        _decor?.Use(theme, _settings.ThemeFigure);
+        _decor?.Use(theme, _settings.ThemeFigure, string.Join(" & ", Festivals.BirthdaysOn(_settings.Birthdays, _day)));
     }
 
     private void PlaceTheme()
@@ -201,7 +206,9 @@ public sealed class DockWindow : Window
     {
         if (_gone) return;
         if (_settings.HideTaskbar) Native.ShowTaskbars(false); // Windows brings it back by itself at times
-        if (_menu is null && _launcher is null && !_outOfSight) { Native.Raise(_hwnd); _decor?.StayBehind(_hwnd); }
+        if (_menu is null && _launcher is null && _sheet is null && _preview is null && !_outOfSight) { Native.Raise(_hwnd); _decor?.StayBehind(_hwnd); }
+        if (_preview is { IsLeaving: false } && !_previewTimer.IsEnabled && !MouseHere && !MouseInPreview) WantPreview(null);
+        if (_settings.Numbers && ++_ticks % 15 == 0) CountNotifications();
         if (_day != DateOnly.FromDateTime(DateTime.Now)) ShowTheme();
         if (_engaged && !_hover.IsEnabled && !_pressing && !MouseHere) // it left without a word, as after a drag from another app
         {
@@ -225,12 +232,13 @@ public sealed class DockWindow : Window
     private void ShowOrHide()
     {
         if (_hwnd == 0 || _gone) return;
-        var busy = _dragging || _gap is not null || _menu is not null || _launcher is not null || _settingsWindow is not null; // changes in Settings can be seen
+        var busy = _dragging || _gap is not null || _menu is not null || _launcher is not null || _sheet is not null || _preview is not null || _settingsWindow is not null; // changes in Settings can be seen
         // Nothing comes up over a game or a video.
         var away = _seen.FullScreen && !busy;
         if (away != _outOfSight)
         {
             _outOfSight = away;
+            _preview?.Leave();
             if (away) { _view.Rise(false); _view.Settle(); }
             Native.SetVisible(_hwnd, !away);
             if (_decor is not null) Native.SetVisible(new WindowInteropHelper(_decor).Handle, !away);
@@ -238,7 +246,7 @@ public sealed class DockWindow : Window
 #if DEBUG
         if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace) File.AppendAllText(trace + ".state", $"{DateTime.Now:ss.fff} covered {_seen.Covered} full {_seen.FullScreen} engaged {_engaged} here {MouseHere} drag {_dragging} gap {_gap is not null} menu {_menu is not null} all {_launcher is not null}\n");
 #endif
-        _view.Rise(!away && (busy || _engaged || _settings.When() switch { ShowWhen.Always => true, ShowWhen.Uncovered => !_seen.Covered, _ => false }));
+        _view.Rise(!away && !_switching && (busy || _engaged || _settings.When() switch { ShowWhen.Always => true, ShowWhen.Uncovered => !_seen.Covered, _ => false }));
         _decor?.Wake();
     }
 
@@ -262,6 +270,7 @@ public sealed class DockWindow : Window
     {
         _settings.Save();
         ReadSettings();
+        if (_settings.Numbers) CountNotifications(); else _waiting = [];
         ShowTheme();
         Sync();
         PlaceWindow();
@@ -308,7 +317,7 @@ public sealed class DockWindow : Window
     public void OpenSettings()
     {
         if (_settingsWindow is not null) { _settingsWindow.Activate(); return; }
-        _settingsWindow = new SettingsWindow(_settings, SettingsChanged);
+        _settingsWindow = new SettingsWindow(_settings, SettingsChanged, UseProfile);
         _settingsWindow.Closed += (_, _) => { _settingsWindow = null; ShowOrHide(); };
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -336,7 +345,7 @@ public sealed class DockWindow : Window
         if (tile.Exe is not null || tile.Id.StartsWith(Apps.Folder, StringComparison.OrdinalIgnoreCase)) return;
         // A shortcut has to be read first; its open windows are found after that.
         tile.Exe = await Apps.Run(() => Apps.TargetOf(tile.Id));
-        if (tile.Exe is not null && _view.Tiles.Contains(tile)) Sync();
+        if (tile.Exe is not null && _view.Tiles.Any(t => t == tile || t.Members.Contains(tile))) Sync();
     }
 
     private static string KeyOf(string id) => "app:" + id.ToLowerInvariant();
@@ -346,15 +355,15 @@ public sealed class DockWindow : Window
     private void Sync()
     {
         if (_dragging || _gone) return;
-        var apps = Pins.Where(p => p.IsApp).Select(p => { var t = TileFor(KeyOf(p.Id), TileKind.App, p.Id, p.Name); t.Pinned = true; return t; }).ToList();
+        var apps = Pins.Where(p => p.IsApp).Select(TileOf).ToList();
         var counts = _tiles.Values.ToDictionary(t => t, t => t.Windows.Count);
-        foreach (var t in _tiles.Values) t.Windows = [];
+        foreach (var t in _tiles.Values.SelectMany(t => t.Members.Prepend(t))) t.Windows = [];
 
         var open = new List<Tile>();
         // Oldest first, so that new apps appear at the end.
         foreach (var window in _seen.Windows.Reverse())
         {
-            var tile = apps.Concat(open).FirstOrDefault(t => IsOf(window, t));
+            var tile = apps.Concat(open).FirstOrDefault(t => t.Kind == TileKind.Group ? t.Members.Any(m => IsOf(window, m)) : IsOf(window, t));
             if (tile is null)
             {
                 if (!_settings.ShowOpenApps || Identify(window) is not var (id, name)) continue;
@@ -364,6 +373,7 @@ public sealed class DockWindow : Window
                 open.Add(tile);
             }
             tile.Windows.Insert(0, window); // the one in front first
+            tile.Members.Find(m => IsOf(window, m))?.Windows.Insert(0, window);
         }
         // Open apps stay in the order in which they came.
         var places = _view.Tiles.ToList();
@@ -377,6 +387,12 @@ public sealed class DockWindow : Window
         }
 
         var order = new List<Tile> { TileFor("launcher", TileKind.Launcher, name: "All apps") };
+        if (_settings.Profiles.Count > 1)
+        {
+            var profile = TileFor("profile", TileKind.Profile);
+            if (profile.Name != _settings.Profile) { profile.Name = _settings.Profile; LoadPicture(profile); }
+            order.Add(profile);
+        }
         order.AddRange(apps);
         if (open.Count > 0) { order.Add(TileFor("line:open", TileKind.Line)); order.AddRange(open); }
         order.Add(TileFor("line:files", TileKind.Line));
@@ -391,6 +407,8 @@ public sealed class DockWindow : Window
             TellWatcher();
             PlaceTheme(); // the bar has another length
         }
+        Number();
+        if (_preview is { IsLeaving: false } open_) { if (open_.Tile.Windows.Count == 0 || !_view.Tiles.Contains(open_.Tile)) ClosePreview(); else if (!open_.Tile.Windows.SequenceEqual(_previewed)) { _previewed = [.. open_.Tile.Windows]; open_.Refresh(_view.PointToScreen(_view.TipOf(open_.Tile))); } }
         _view.Wake();
 #if DEBUG
         if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace)
@@ -454,7 +472,18 @@ public sealed class DockWindow : Window
     private async void LoadPicture(Tile tile)
     {
         if (tile.Kind == TileKind.Launcher) { _view.PaintLauncher(tile); return; }
+        if (tile.Kind == TileKind.Profile) { _view.PaintProfile(tile, _settings.Profiles.FindIndex(p => Same(p.Name, tile.Name))); return; }
         if (tile.Kind == TileKind.Line) return;
+        if (tile.Kind == TileKind.Group)
+        {
+            _view.PaintGroup(tile);
+            if (_picturePixels == 0) return;
+            foreach (var member in tile.Members.ToList()) member.Shown = await Apps.PictureAsync(member.Id, _picturePixels) ?? member.Shown;
+            if (_gone) return;
+            _view.PaintGroup(tile);
+            _view.Wake();
+            return;
+        }
         if (tile.Shown is null) _view.Paint(tile, null);
         if (_picturePixels == 0) return;
         var picture = tile.Kind == TileKind.Bin ? await Apps.BinPictureAsync(_binFull, _picturePixels) : await Apps.PictureAsync(tile.Id, _picturePixels, tile.Kind == TileKind.App);
@@ -476,6 +505,7 @@ public sealed class DockWindow : Window
         _pressed = _view.TileAt(_pressedAt.X);
         if (_pressed is null) return;
         _pressing = true;
+        ClosePreview();
         _pressed.Press.Target = 1;
         _view.Wake();
         CaptureMouse();
@@ -493,16 +523,22 @@ public sealed class DockWindow : Window
             _view.DragStart(_pressed, at);
             return;
         }
-        if (!_pressing) _view.MouseAt(at);
+        if (_pressing) return;
+        _view.MouseAt(at);
+        WantPreview(_view.Hover);
     }
 
     /// <summary>The others make room. Apps stay left of the line and files right of it.</summary>
     private void DragTo(Point at)
     {
         _view.DragTo(at);
-        if (_view.DraggedOff || _pressed is null) return;
+        if (_view.DraggedOff || _pressed is null) { Over(null); return; }
         var others = _view.Tiles.Where(t => t != _pressed && !t.Leaving).ToList();
-        var (from, to) = PartFor(others, _pressed.Kind == TileKind.App, _pressed.Pinned);
+        // Held still over another app, it goes into it. Moved on, the others make room.
+        var under = _pressed.Kind == TileKind.App ? others.Find(t => t is { IsApp: true, Pinned: true } && Math.Abs(at.X - t.Middle) < t.Width * (t == _view.Into ? 0.45 : 0.32)) : null;
+        Over(under);
+        if (_view.Into is not null) return;
+        var (from, to) = PartFor(others, _pressed.IsApp, _pressed.Pinned);
         var index = from;
         while (index < to && at.X > others[index].Middle) index++;
         if (_view.Tiles.Where(t => !t.Leaving).ToList().IndexOf(_pressed) == index) return;
@@ -510,11 +546,23 @@ public sealed class DockWindow : Window
         _view.Arrange(others);
     }
 
+    private readonly DispatcherTimer _intoTimer = new() { Interval = TimeSpan.FromMilliseconds(330) };
+    private Tile? _over;
+
+    private void Over(Tile? tile)
+    {
+        if (tile == _over) return;
+        _over = tile;
+        _view.Into = null;
+        _intoTimer.Stop();
+        if (tile is not null) _intoTimer.Start();
+    }
+
     private static (int From, int To) PartFor(List<Tile> tiles, bool app, bool pinned)
     {
         if (!app) return (tiles.FindIndex(t => t.Key == "line:files") + 1, tiles.Count - 1);
         var end = tiles.FindIndex(t => t.Kind == TileKind.Line);
-        return (1, pinned ? end : tiles.FindIndex(t => t.Key == "line:files")); // an open app can be moved among the kept ones, which keeps it
+        return (tiles.FindLastIndex(t => t.Kind is TileKind.Launcher or TileKind.Profile) + 1, pinned ? end : tiles.FindIndex(t => t.Key == "line:files")); // an open app can be moved among the kept ones, which keeps it
     }
 
     private void OnUp(object sender, MouseButtonEventArgs e)
@@ -535,10 +583,21 @@ public sealed class DockWindow : Window
     {
         var tile = _pressed!;
         _dragging = false;
+        var into = off ? null : _view.Into;
+        Over(null);
+        if (into is not null)
+        {
+            _view.DragInto(into);
+            var app = Pins.Find(p => Same(p.Id, tile.Id)) ?? new(tile.Id, tile.Name, true);
+            if (Groups.Join(Pins, app, into.Id) is { } id) Turn(into, id);
+            _settings.Save();
+            Sync();
+            return;
+        }
         // An open app that is not kept has nothing to be removed from.
         var remove = off && tile.Pinned;
         _view.DragEnd(remove);
-        if (remove) { Pins.RemoveAll(p => Same(p.Id, tile.Id)); Apps.Forget(tile.Id); }
+        if (remove) RemovePin(tile.Id);
         else SaveOrder(tile);
         _settings.Save();
         Sync();
@@ -547,7 +606,7 @@ public sealed class DockWindow : Window
     private void SaveOrder(Tile moved)
     {
         var tiles = _view.Tiles.Where(t => !t.Leaving).ToList();
-        if (moved is { Kind: TileKind.App, Pinned: false })
+        if (moved is { Kind: TileKind.App, Pinned: false } && !Groups.Flat(Pins).Any(p => Same(p.Id, moved.Id)))
         {
             var line = tiles.FindIndex(t => t.Kind == TileKind.Line);
             if (tiles.IndexOf(moved) > line) return;
@@ -563,7 +622,9 @@ public sealed class DockWindow : Window
         {
             case TileKind.Launcher: OpenLauncher(); break;
             case TileKind.Bin: _view.Hop(tile, 1); Open(tile, "shell:RecycleBinFolder"); break;
-            case TileKind.File: _view.Hop(tile, 1); Open(tile, tile.Id); break;
+            case TileKind.File: OpenFile(tile); break;
+            case TileKind.Group: OpenGroup(tile); break;
+            case TileKind.Profile: NextProfile(1); break;
             case TileKind.App when tile.Windows.Count == 0 || Keyboard.Modifiers == ModifierKeys.Shift: Start(tile); break;
             case TileKind.App:
                 // In front already: the next window of the same app, or away with the only one.
@@ -588,6 +649,7 @@ public sealed class DockWindow : Window
     private void OpenMenu(Tile? tile)
     {
         if (_dragging || !_view.Risen) return;
+        ClosePreview();
         var rows = new List<MenuRow?>();
         if (tile is { Kind: TileKind.App })
         {
@@ -602,8 +664,21 @@ public sealed class DockWindow : Window
         else if (tile is { Kind: TileKind.File })
         {
             rows.Add(new("Open", "\uE8A7", () => Click(tile)));
+            if (_settings.FoldersInDock && Directory.Exists(tile.Id)) rows.Add(new("Open in File Explorer", "\uE8B7", () => Open(tile, tile.Id)));
             rows.Add(new("Show in folder", "\uE838", () => Apps.ShowInFolder(tile.Id)));
             rows.Add(new("Remove from Dock", "\uE77A", () => Unpin(tile.Id)));
+        }
+        else if (tile is { Kind: TileKind.Group })
+        {
+            rows.Add(new("Open", "\uE8A7", () => OpenGroup(tile)));
+            rows.Add(new("Separate the apps", "\uE8A9", () => { Groups.Split(Pins, tile.Id); _settings.Save(); Sync(); }));
+            rows.Add(new("Remove from Dock", "\uE77A", () => Unpin(tile.Id)));
+        }
+        else if (tile is { Kind: TileKind.Profile })
+        {
+            rows.AddRange(ProfileRows());
+            rows.Add(null);
+            rows.Add(new("Change profiles…", "\uE70F", () => { OpenSettings(); _settingsWindow?.ShowPage("Profiles"); }));
         }
         else if (tile is { Kind: TileKind.Bin })
         {
@@ -615,9 +690,10 @@ public sealed class DockWindow : Window
             rows.Add(new("Add an app…", "\uE710", OpenLauncher));
             rows.Add(new("Add a folder…", "\uE8F4", AddFolder));
             rows.Add(null);
+            if (_settings.Profiles.Count > 1) { rows.AddRange(ProfileRows()); rows.Add(null); }
             rows.Add(new("Exit", "\uE7E8", () => Application.Current.Shutdown()));
         }
-        if (tile is null or { Kind: TileKind.Launcher or TileKind.Bin }) rows.Insert(tile is null ? 3 : rows.Count, new("Dock settings…", "\uE713", OpenSettings));
+        if (tile is null or { Kind: TileKind.Launcher or TileKind.Bin }) rows.Insert(tile is null ? rows.Count - 1 : rows.Count, new("Dock settings…", "\uE713", OpenSettings));
 
         _view.Held = true;
         _view.Wake();
@@ -650,7 +726,8 @@ public sealed class DockWindow : Window
     public void OpenLauncher()
     {
         if (_launcher is not null) { _launcher.Leave(); return; }
-        _launcher = new LauncherWindow(_look, id => Pins.Any(p => Same(p.Id, id)), app => { if (Pins.Any(p => Same(p.Id, app.Id))) Unpin(app.Id); else Pin(new(app.Id, app.Name, true)); });
+        ClosePreview();
+        _launcher = new LauncherWindow(_look, id => Groups.Flat(Pins).Any(p => Same(p.Id, id)), app => { if (Groups.Flat(Pins).Any(p => Same(p.Id, app.Id))) Unpin(app.Id); else Pin(new(app.Id, app.Name, true)); });
         _launcher.Closed += (_, _) => { _launcher = null; _view.Held = false; Consider(300); ShowOrHide(); };
         _view.MouseAt(null);
         _view.Held = true; // the icons stay small under the sheet
@@ -660,7 +737,7 @@ public sealed class DockWindow : Window
 
     private void Pin(Pin pin, int at = -1)
     {
-        if (Pins.Any(p => Same(p.Id, pin.Id))) return;
+        if (Groups.Flat(Pins).Any(p => Same(p.Id, pin.Id))) return;
         if (at < 0) Pins.Add(pin); else Pins.Insert(Math.Min(at, Pins.Count), pin);
         _settings.Save();
         Sync();
@@ -668,10 +745,194 @@ public sealed class DockWindow : Window
 
     private void Unpin(string id)
     {
-        Pins.RemoveAll(p => Same(p.Id, id));
-        Apps.Forget(id);
+        RemovePin(id);
         _settings.Save();
         Sync();
+    }
+
+    private void RemovePin(string id)
+    {
+        var gone = Pins.Find(p => Same(p.Id, id))?.Items ?? [new(id, "", true)];
+        Groups.Remove(Pins, id);
+        foreach (var pin in gone) if (!_settings.Keeps(pin.Id)) Apps.Forget(pin.Id);
+    }
+
+    // ---- Groups and folders ----
+
+    private Tile TileOf(Pin pin)
+    {
+        var tile = TileFor(KeyOf(pin.Id), pin.Items is null ? TileKind.App : TileKind.Group, pin.Id, pin.Name);
+        (tile.Pinned, tile.Name) = (true, pin.Name);
+        if (pin.Items is { } items && !items.Select(p => p.Id).SequenceEqual(tile.Members.Select(m => m.Id)))
+        {
+            var before = tile.Members;
+            tile.Members = items.Select(p => before.Find(m => m.Id == p.Id) ?? new Tile { Key = KeyOf(p.Id), Kind = TileKind.App, Id = p.Id, Name = p.Name, Pinned = true, Shown = _tiles.GetValueOrDefault(KeyOf(p.Id))?.Shown }).ToList();
+            foreach (var fresh in tile.Members.Except(before)) _ = FindExe(fresh);
+            LoadPicture(tile);
+        }
+        return tile;
+    }
+
+    /// <summary>A tile stands for another pin from now on, in the same place.</summary>
+    private void Turn(Tile from, string id)
+    {
+        if (Pins.Find(p => Same(p.Id, id)) is not { } pin || Same(from.Id, id)) return;
+        _view.Swap(from, TileOf(pin));
+        _tiles.Remove(from.Key);
+    }
+
+    private void OpenSheet(Sheet sheet, Tile tile)
+    {
+        ClosePreview();
+        _sheet = sheet;
+        sheet.Closed += (_, _) => { if (_sheet == sheet) _sheet = null; _view.Held = false; _view.MouseAt(MouseHere ? At((MouseEventArgs?)null) : null); Consider(420); ShowOrHide(); };
+        var tip = _view.PointToScreen(_view.TipOf(tile));
+        _view.Held = true;
+        ShowOrHide();
+        sheet.ShowBeside(tip, _view.Side, _screen);
+    }
+
+    private void OpenGroup(Tile group)
+    {
+        if (_sheet is not null) { _sheet.Leave(); return; }
+        OpenSheet(new GroupWindow(_look, group, app =>
+        {
+            if (app.Windows.Count > 0) Native.BringForward(app.Windows[0].Handle); else { _view.Hop(group, 10); Open(group, app.Id); }
+        }, name =>
+        {
+            var at = Pins.FindIndex(p => Same(p.Id, group.Id));
+            if (at < 0) return;
+            Pins[at] = Pins[at] with { Name = name };
+            _settings.Save();
+            Sync();
+        }, app =>
+        {
+            var at = Pins.FindIndex(p => Same(p.Id, group.Id));
+            if (Pins.SelectMany(p => p.Items ?? []).FirstOrDefault(p => Same(p.Id, app.Id)) is not { } pin) return;
+            Groups.Remove(Pins, app.Id);
+            if (Pins.Count > at && !Same(Pins[at].Id, group.Id)) Turn(group, Pins[at].Id); // one was left
+            Pins.Insert(Math.Min(at + 1, Pins.Count), pin);
+            _settings.Save();
+            Sync();
+        }), group);
+    }
+
+    private async void OpenFile(Tile tile)
+    {
+        if (_sheet is not null) { _sheet.Leave(); return; }
+        _view.Hop(tile, 1);
+        if (!_settings.FoldersInDock || Keyboard.Modifiers == ModifierKeys.Shift || await Apps.Run(() => Directory.Exists(tile.Id) ? FolderWindow.Read(tile.Id)?.All ?? 0 : (int?)null) is not { } count) { Open(tile, tile.Id); return; }
+        if (_sheet is null && _menu is null && !_dragging && !_gone) OpenSheet(new FolderWindow(_look, tile.Id, tile.Name, count), tile);
+    }
+
+    // ---- Pictures of the windows ----
+
+    private readonly DispatcherTimer _previewTimer = new();
+    private Tile? _wanted;
+    private List<OpenWindow> _previewed = [];
+
+    private bool MouseInPreview => _preview is not null && Native.GetCursorPos(out var mouse) && Native.WindowFromPoint(mouse) == _preview.Handle;
+
+    /// <summary>The mouse is on a tile, or on none. A short wait lets it pass, and lets it cross over to the pictures.</summary>
+    private void WantPreview(Tile? tile)
+    {
+        if (tile is not { IsApp: true, Windows.Count: > 0 } || !_settings.Previews || _menu is not null || _sheet is not null || _launcher is not null) tile = null;
+        if (tile is null && _preview is null) { _previewTimer.Stop(); _wanted = null; return; }
+        if (tile == _wanted && (_previewTimer.IsEnabled || tile == _preview?.Tile)) return;
+        _wanted = tile;
+        _previewTimer.Stop();
+        if (tile is not null && tile == _preview?.Tile) return;
+        _previewTimer.Interval = TimeSpan.FromMilliseconds(tile is null ? 320 : _preview is null ? 420 : 110);
+        _previewTimer.Start();
+    }
+
+    private void ShowPreview()
+    {
+        if (MouseInPreview) return;
+        if (_wanted is not { Windows.Count: > 0 } tile || !_view.Tiles.Contains(tile) || !MouseHere || _pressing || _gap is not null) { ClosePreview(); return; }
+        if (_preview is null or { IsLeaving: true })
+        {
+            var sheet = _preview = new PreviewWindow(_look, window => { ClosePreview(); Native.BringForward(window.Handle); });
+            sheet.Closed += (_, _) => { if (_preview == sheet) { _preview = null; _view.Quiet = false; } Consider(300); };
+        }
+        _view.Quiet = true;
+        _previewed = [.. tile.Windows];
+        _preview.ShowFor(tile, _view.PointToScreen(_view.TipOf(tile)), _view.Side, _screen);
+        ShowOrHide();
+    }
+
+    private void ClosePreview()
+    {
+        _previewTimer.Stop();
+        _wanted = null;
+        _preview?.Leave();
+    }
+
+    // ---- Numbers ----
+
+    private IReadOnlyList<Badges.Waiting> _waiting = [];
+    private readonly Dictionary<string, DateTimeOffset> _looked = [];
+    private int _ticks;
+    private bool _counting;
+
+    private async void CountNotifications()
+    {
+        if (_counting) return;
+        _counting = true;
+        var waiting = await Task.Run(Badges.ReadAsync);
+        _counting = false;
+        if (_gone || !_settings.Numbers) return;
+        _waiting = waiting;
+        Number();
+        _view.Wake();
+    }
+
+    /// <summary>Notifications from before the app was last in front have been seen.</summary>
+    private void Number()
+    {
+        foreach (var tile in _view.Tiles.Where(t => t.IsApp))
+        {
+            var count = 0;
+            foreach (var app in tile.Kind == TileKind.Group ? tile.Members : [tile])
+            {
+                if (app.Windows.Any(w => w.Handle == _seen.Front)) _looked[app.Key] = DateTimeOffset.Now;
+                if (!_settings.Numbers) continue;
+                var since = _looked.GetValueOrDefault(app.Key);
+                var waiting = _waiting.Count(n => n.Since > since && (Same(Apps.Folder + n.AppId, app.Id) || app.Windows.Any(w => Same(w.AppId, n.AppId))));
+                count += Math.Max(waiting, app.Windows.Select(w => Badges.InTitle(w.Title)).DefaultIfEmpty().Max());
+            }
+            tile.Badge = count;
+        }
+    }
+
+    // ---- Profiles ----
+
+    private bool _switching;
+
+    private IEnumerable<MenuRow> ProfileRows() => _settings.Profiles.Select(p => new MenuRow(p.Name, Same(p.Name, _settings.Profile) ? "\uE73E" : "", () => UseProfile(p.Name)));
+
+    private void NextProfile(int step)
+    {
+        if (_settings.Profiles.Count < 2 || _switching) return;
+        var now = _settings.Profiles.FindIndex(p => Same(p.Name, _settings.Profile));
+        UseProfile(_settings.Profiles[(now + step + _settings.Profiles.Count) % _settings.Profiles.Count].Name);
+    }
+
+    /// <summary>The dock sinks, and comes up as the other one.</summary>
+    private async void UseProfile(string name)
+    {
+        if (_switching || _dragging || Same(name, _settings.Profile)) return;
+        _switching = true;
+        ClosePreview();
+        ShowOrHide();
+        await Task.Delay(SystemParameters.ClientAreaAnimation ? 230 : 1);
+        _switching = false;
+        if (_gone) return;
+        if (_settings.UseProfile(name)) _settings.Save();
+        Sync();
+        _view.Settle();
+        _settingsWindow?.ShowProfiles();
+        ShowOrHide();
     }
 
     // ---- Things dropped on it ----
@@ -706,6 +967,7 @@ public sealed class DockWindow : Window
     {
         e.Handled = true;
         _hover.Stop();
+        ClosePreview();
         _engaged = true;
         var files = FilesIn(e);
         var (kind, _) = DropMeans(e, files);
@@ -733,7 +995,7 @@ public sealed class DockWindow : Window
         var (kind, on) = DropMeans(e, files);
         var app = e.Data.GetDataPresent(AppFormat) ? e.Data.GetData(AppFormat) as string : null;
         // Counted before the gap closes: how many kept things of the same sort are in front of it.
-        var place = _gap is null ? -1 : _view.Tiles.TakeWhile(t => t != _gap).Count(t => t.Pinned && !t.Leaving && t.Kind == (app is not null || files.Any(Apps.IsProgram) ? TileKind.App : TileKind.File));
+        var place = _gap is null ? -1 : _view.Tiles.TakeWhile(t => t != _gap).Count(t => t.Pinned && !t.Leaving && t.IsApp == (app is not null || files.Any(Apps.IsProgram)) && t.Kind is TileKind.App or TileKind.Group or TileKind.File);
         RemoveGap();
         Consider(900);
         if (kind == "bin") { e.Effects = DragDropEffects.Move; await Apps.Run(() => { Native.Recycle(files); return 0; }); return; }
@@ -741,7 +1003,13 @@ public sealed class DockWindow : Window
         if (kind != "add") return;
         e.Effects = DragDropEffects.Copy;
         List<Pin> pins;
-        if (app is not null) pins = Apps.Find(app) is { } known ? [new(known.Id, known.Name, true)] : [];
+        if (app is not null)
+        {
+            // It can come out of a group, and then it leaves that.
+            var kept = Pins.SelectMany(p => p.Items ?? []).FirstOrDefault(p => Same(p.Id, app));
+            if (kept is not null) Groups.Remove(Pins, app);
+            pins = kept is not null ? [kept] : Apps.Find(app) is { } known ? [new(known.Id, known.Name, true)] : [];
+        }
         else
         {
             try { pins = await Apps.Run(() => files.Take(20).Select(Apps.PinFor).ToList()); }

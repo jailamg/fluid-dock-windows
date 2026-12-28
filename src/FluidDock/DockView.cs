@@ -16,7 +16,7 @@ public sealed class DockView : FrameworkElement
     private const double HopSeconds = 0.62;
 
     private readonly VisualCollection _visuals;
-    private readonly DrawingVisual _bar = new(), _drops = new(), _label = new();
+    private readonly DrawingVisual _bar = new(), _drops = new(), _label = new(), _badges = new();
     private readonly ScaleTransform _labelScale = new(1, 1);
     private readonly TranslateTransform _labelMove = new();
     private readonly Water _water = new();
@@ -37,7 +37,7 @@ public sealed class DockView : FrameworkElement
 
     public DockView()
     {
-        _visuals = new VisualCollection(this) { _bar, _drops, _label };
+        _visuals = new VisualCollection(this) { _bar, _badges, _drops, _label };
         _label.Transform = new TransformGroup { Children = { _labelScale, _labelMove } };
     }
 
@@ -205,11 +205,24 @@ public sealed class DockView : FrameworkElement
             var at = i == 0 ? 0 : order.IndexOf(Tiles[i - 1]) + 1;
             order.Insert(at, tile);
         }
-        foreach (var tile in order.Except(Tiles)) _visuals.Insert(_visuals.IndexOf(_drops), tile.Picture);
+        foreach (var tile in order.Except(Tiles)) _visuals.Insert(_visuals.IndexOf(_badges), tile.Picture);
         Tiles.Clear();
         Tiles.AddRange(order);
         FitIcons();
         foreach (var (tile, middle) in before) if (tile != _dragged) tile.Shift.Value += middle - RestMiddle(tile);
+        Wake();
+    }
+
+    /// <summary>A tile becomes another one where it is, as when two apps become a group.</summary>
+    public void Swap(Tile old, Tile next)
+    {
+        var at = Tiles.IndexOf(old);
+        if (at < 0 || Tiles.Contains(next)) return;
+        (next.Presence, next.Shift) = (old.Presence, old.Shift);
+        next.Squash.Speed = 5;
+        Tiles[at] = next;
+        _visuals.Insert(_visuals.IndexOf(old.Picture), next.Picture);
+        _visuals.Remove(old.Picture);
         Wake();
     }
 
@@ -254,6 +267,8 @@ public sealed class DockView : FrameworkElement
     public Tile? Hover { get; private set; }
     /// <summary>The menu of a tile is open: the icons stay as they are.</summary>
     public bool Held { get; set; }
+    /// <summary>Something else tells the name of the tile.</summary>
+    public bool Quiet { get; set { field = value; Wake(); } }
 
     /// <summary>The mouse is somewhere in the window, or gone (null).</summary>
     public void MouseAt(Point? at)
@@ -286,6 +301,31 @@ public sealed class DockView : FrameworkElement
     private Sprung _dragX = new(0), _dragY = new(0);
     public bool DraggedOff { get; private set; }
 
+    /// <summary>The tile that the one in the hand would go into.</summary>
+    public Tile? Into
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            if (field is not null) field.Into.Target = 0;
+            if (value is not null) { value.Into.Target = 1; Splash(value, 60); }
+            field = value;
+            Wake();
+        }
+    }
+
+    /// <summary>Lets go over another tile, which swallows it.</summary>
+    public void DragInto(Tile target)
+    {
+        if (_dragged is not { } tile) return;
+        (_dragged, DraggedOff, Into) = (null, false, null);
+        TakeOut(tile);
+        target.Squash.Speed = 6;
+        Splash(target, 160);
+        Wake();
+    }
+
     public void DragStart(Tile tile, Point at)
     {
         _dragged = tile;
@@ -294,7 +334,7 @@ public sealed class DockView : FrameworkElement
         _near.Target = 0;
         Hover = null;
         _visuals.Remove(tile.Picture);
-        _visuals.Insert(_visuals.IndexOf(_drops), tile.Picture); // above the others
+        _visuals.Insert(_visuals.IndexOf(_badges), tile.Picture); // above the others
         DragTo(at);
     }
 
@@ -313,6 +353,7 @@ public sealed class DockView : FrameworkElement
     {
         if (_dragged is not { } tile) return;
         _dragged = null;
+        Into = null;
         if (remove)
         {
             Burst(new Point(_dragX.Value, _dragY.Value - Icon / 2));
@@ -433,6 +474,8 @@ public sealed class DockView : FrameworkElement
                 t.Press.Step(dt, 900, 0.3);
                 t.Lit.Step(dt, 200, 0.4);
                 t.Front.Step(dt, 260, 0.4);
+                t.BadgeShown.Step(dt, 300, 0.5);
+                t.Into.Step(dt, 420, 0.4);
                 if (t.Hop >= 0 && (t.Hop += dt) >= HopSeconds)
                 {
                     t.Hop -= HopSeconds;
@@ -489,10 +532,10 @@ public sealed class DockView : FrameworkElement
             var grown = t.RestWidth > 0.5 ? (b - a) / t.RestWidth : 1;
             t.Middle = Gather((a + b) / 2);
             t.Width = b - a;
-            t.Size = Icon * grown * presence * Math.Min(1.06, 0.12 + 0.88 * spread) * (1 - 0.13 * t.Press.Value);
+            t.Size = Icon * grown * presence * Math.Min(1.06, 0.12 + 0.88 * spread) * (1 - 0.13 * t.Press.Value) * (1 + 0.16 * t.Into.Value);
             var hop = t.Hop < 0 ? 0 : 4 * (t.Hop / HopSeconds) * (1 - t.Hop / HopSeconds);
             t.Bottom = _barTop + BarHeight - Pad - hop * Icon * 0.62;
-            if (t == _dragged) (t.Middle, t.Bottom, t.Size) = (_dragX.Value, _dragY.Value, Icon * 1.12);
+            if (t == _dragged) (t.Middle, t.Bottom, t.Size) = (_dragX.Value, _dragY.Value, Icon * (Into is null ? 1.12 : 0.62));
         }
     }
 
@@ -519,6 +562,7 @@ public sealed class DockView : FrameworkElement
         }
         DrawBar();
         DrawDrops();
+        DrawBadges();
         DrawLabel();
     }
 
@@ -556,6 +600,13 @@ public sealed class DockView : FrameworkElement
                 var x = Snap(t.Middle) + 0.5 / PixelsPer;
                 context.PushOpacity(Math.Clamp(t.Presence.Value * _spread.Value, 0, 1));
                 context.DrawRectangle(_line, null, new Rect(x - 0.5, _barTop + BarHeight * 0.22, 1, BarHeight * 0.56));
+                context.Pop();
+            }
+            else if (t.Into.Value > 0.02)
+            {
+                var size = Icon * (1.02 + 0.16 * t.Into.Value);
+                context.PushOpacity(Math.Clamp(t.Into.Value, 0, 1) * 0.75);
+                context.DrawRoundedRectangle(_line, _edge, new Rect(t.Middle - size / 2, t.Bottom - t.Size / 2 - size / 2, size, size), size * 0.26, size * 0.26);
                 context.Pop();
             }
             else if (t.Lit.Value > 0.02 && t != _dragged)
@@ -622,14 +673,47 @@ public sealed class DockView : FrameworkElement
         foreach (var d in _falling) context.DrawEllipse(Frozen(d.Colour), null, new Point(d.X, d.Y), d.Size, d.Size);
     }
 
+    private static readonly Dictionary<string, (Geometry Shape, double Width)> Numbers = [];
+
+    private static (Geometry Shape, double Width) Number(string text)
+    {
+        if (Numbers.TryGetValue(text, out var known)) return known;
+        var words = new FormattedText(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(new FontFamily("Segoe UI Variable Text, Segoe UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal), 12, Brushes.White, 1);
+        var shape = words.BuildGeometry(new Point(-words.Width / 2, -words.Height / 2));
+        shape.Freeze();
+        return Numbers[text] = (shape, words.Width);
+    }
+
+    private static readonly Brush Red = Frozen(Color.FromRgb(0xF0, 0x3E, 0x3A));
+
+    /// <summary>Red numbers on the upper right corner of the icons, on every edge of the screen.</summary>
+    private void DrawBadges()
+    {
+        using var context = _badges.RenderOpen();
+        foreach (var t in Tiles)
+        {
+            var shown = t.BadgeShown.Value * t.Presence.Value * Math.Clamp(_spread.Value, 0, 1);
+            if (shown < 0.02 || t.LastBadge.Length == 0) continue;
+            var (shape, width) = Number(t.LastBadge);
+            var size = t.Size / 50 * shown;
+            var at = ToView(new(t.Middle, t.Bottom - t.Size / 2));
+            var half = Math.Max(9, width / 2 + 5);
+            context.PushTransform(new MatrixTransform(size, 0, 0, size, at.X + t.Size * 0.4, at.Y - t.Size * 0.38));
+            context.DrawRoundedRectangle(_labelFill, null, new Rect(-half - 1.5, -10.5, 2 * half + 3, 21), 10.5, 10.5);
+            context.DrawRoundedRectangle(Red, null, new Rect(-half, -9, 2 * half, 18), 9, 9);
+            context.DrawGeometry(Brushes.White, null, shape);
+            context.Pop();
+        }
+    }
+
     private void DrawLabel()
     {
-        var tile = _dragged is not null && DraggedOff ? _dragged : _dragged is null && !Held ? Hover : null;
+        var tile = _dragged is not null && DraggedOff ? _dragged : _dragged is not null ? Into : !Held && !Quiet ? Hover : null;
         if (tile is { Kind: TileKind.Gap or TileKind.Line }) tile = null;
         _labelShown.Target = tile is null ? 0 : 1;
         if (tile is not null)
         {
-            var text = tile == _dragged ? "Remove" : tile.Name;
+            var text = tile == _dragged ? "Remove" : tile == Into ? tile.Kind == TileKind.Group ? $"Add to {tile.Name}" : "Make a group" : tile.Name;
             if (text != _labelText) WriteLabel(text);
             _labelX.Target = tile.Middle;
             if (_labelShown.Value < 0.05) _labelX.Settle();
@@ -671,6 +755,37 @@ public sealed class DockView : FrameworkElement
         back.Freeze();
         context.DrawRoundedRectangle(back, null, new Rect(-0.5, -0.5, 1, 1), 0.24, 0.24);
         for (var i = 0; i < 9; i++) context.DrawRoundedRectangle(Brushes.White, null, new Rect(-0.29 + i % 3 * 0.215, -0.29 + i / 3 * 0.215, 0.15, 0.15), 0.045, 0.045);
+    }
+
+    /// <summary>Small pictures of its apps on a raised square.</summary>
+    public void PaintGroup(Tile tile)
+    {
+        using var context = tile.Picture.RenderOpen();
+        context.DrawRoundedRectangle(Frozen(Color.FromArgb(58, _text.R, _text.G, _text.B)), new Pen(Frozen(Color.FromArgb(50, _text.R, _text.G, _text.B)), 0.016), new Rect(-0.49, -0.49, 0.98, 0.98), 0.23, 0.23);
+        var side = tile.Members.Count > 4 ? 3 : 2;
+        double cell = 0.76 / side, size = cell * 0.86;
+        var top = -cell * ((Math.Min(side * side, tile.Members.Count) + side - 1) / side) / 2;
+        for (var i = 0; i < Math.Min(side * side, tile.Members.Count); i++)
+        {
+            var place = new Rect(-0.38 + i % side * cell + (cell - size) / 2, top + i / side * cell + (cell - size) / 2, size, size);
+            if (tile.Members[i].Shown is { } picture) context.DrawImage(picture, place); else context.DrawRoundedRectangle(_line, null, place, 0.05, 0.05);
+        }
+    }
+
+    /// <summary>The first letter of the profile in use, in a colour of its own.</summary>
+    public void PaintProfile(Tile tile, int number)
+    {
+        (byte, byte, byte)[] colours = [(0xFF, 0x9F, 0x45), (0x2F, 0xBF, 0x9B), (0xE8, 0x5D, 0x9A), (0x4C, 0x9B, 0xF5), (0xA8, 0x7B, 0xF7)];
+        var (r, g, b) = colours[Math.Max(0, number) % colours.Length];
+        var colour = Color.FromRgb(r, g, b);
+        using var context = tile.Picture.RenderOpen();
+        var back = new LinearGradientBrush(Look.Mix(colour, Colors.White, 0.18), Look.Mix(colour, Colors.Black, 0.18), 60);
+        back.Freeze();
+        context.DrawEllipse(back, null, new Point(), 0.46, 0.46);
+        var (shape, _) = Number(StringInfo.GetNextTextElement(tile.Name + " ").ToUpper(CultureInfo.CurrentCulture));
+        context.PushTransform(new ScaleTransform(0.044, 0.044));
+        context.DrawGeometry(Brushes.White, null, shape);
+        context.Pop();
     }
 
     /// <summary>Where a menu points at, in this view: the inner edge of a tile, or of the bar at some place along it.</summary>

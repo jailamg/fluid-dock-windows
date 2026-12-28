@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace FluidDock;
 
-public enum Theme { Christmas, NewYear, ChineseNewYear, HariRaya, Deepavali, Merdeka, Halloween, Rain }
+public enum Theme { Christmas, NewYear, ChineseNewYear, HariRaya, Deepavali, Merdeka, Halloween, Rain, Birthday }
 
 /// <summary>Which theme belongs to which days.</summary>
 public static class Festivals
@@ -62,8 +62,21 @@ public static class Festivals
         return null;
     }
 
-    /// <summary>What the settings ask for on a day.</summary>
-    public static Theme? Chosen(string setting, DateOnly day) =>
-        setting.Equals(Auto, StringComparison.OrdinalIgnoreCase) ? On(day)
+    public static bool IsDay(int day, int month) => month is >= 1 and <= 12 && day >= 1 && day <= DateTime.DaysInMonth(2024, month); // a leap year
+
+    /// <summary>Who has a birthday. Somebody born on 29 February has it on the 28th in other years.</summary>
+    public static List<string> BirthdaysOn(IEnumerable<Birthday> all, DateOnly day) =>
+        all.Where(b => b.Month == day.Month && Math.Min(b.Day, DateTime.DaysInMonth(day.Year, b.Month)) == day.Day).Select(b => b.Name.Trim()).ToList();
+
+    /// <summary>"14/3" or "14-3-2019": the day first. The year is not needed.</summary>
+    public static (int Day, int Month)? ParseDay(string text)
+    {
+        var parts = text.Split(['/', '-', '.', ' '], StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length is 2 or 3 && int.TryParse(parts[0], out var day) && int.TryParse(parts[1], out var month) && IsDay(day, month) ? (day, month) : null;
+    }
+
+    /// <summary>What the settings ask for on a day. A birthday goes before a festival.</summary>
+    public static Theme? Chosen(string setting, DateOnly day, IReadOnlyList<Birthday>? birthdays = null) =>
+        setting.Equals(Auto, StringComparison.OrdinalIgnoreCase) ? BirthdaysOn(birthdays ?? [], day).Count > 0 ? Theme.Birthday : On(day)
         : Enum.TryParse<Theme>(setting, true, out var theme) && Enum.IsDefined(theme) ? theme : null;
 }
