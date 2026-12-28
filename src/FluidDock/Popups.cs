@@ -33,17 +33,23 @@ public abstract class Sheet : Window
         SourceInitialized += (_, _) => Native.MakeTool(new WindowInteropHelper(this).Handle, neverActive: false);
     }
 
-    /// <summary>Places the sheet with its lower edge at y, in real pixels, inside the screen.</summary>
-    protected void ShowAt(double x, double y, Box screen)
+    /// <summary>Places the sheet inside the screen, with the side that faces the dock at a point in real pixels.</summary>
+    protected void ShowAt(Point at, Side side, Box screen)
     {
         var hwnd = new WindowInteropHelper(this).EnsureHandle();
         void Place()
         {
-            var scale = Native.ScaleAt((int)x, (int)y - 1);
+            var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
             int width = (int)Math.Ceiling(Width * scale), height = (int)Math.Ceiling(Height * scale), edge = (int)(Edge * scale);
-            var left = Math.Clamp((int)x - width / 2, screen.Left - edge + 6, Math.Max(screen.Left, screen.Right - width + edge - 6));
-            Native.Place(hwnd, left, (int)y - height + edge, width, height);
-            ((Grid)Content).RenderTransformOrigin = new((x - left) / Math.Max(1, width), 1);
+            var (left, top) = side switch
+            {
+                Side.Left => (at.X - edge, at.Y - height / 2.0), Side.Right => (at.X - width + edge, at.Y - height / 2.0),
+                Side.Top => (at.X - width / 2.0, at.Y - edge), _ => (at.X - width / 2.0, at.Y - height + edge),
+            };
+            left = Math.Clamp(left, screen.Left - edge + 6, Math.Max(screen.Left - edge + 6, screen.Right - width + edge - 6));
+            top = Math.Clamp(top, screen.Top - edge + 6, Math.Max(screen.Top - edge + 6, screen.Bottom - height + edge - 6));
+            Native.Place(hwnd, (int)left, (int)top, width, height);
+            ((Grid)Content).RenderTransformOrigin = new(Math.Clamp((at.X - left) / Math.Max(1, width), 0, 1), Math.Clamp((at.Y - top) / Math.Max(1, height), 0, 1));
         }
         Place();
         Show();
@@ -102,7 +108,7 @@ public sealed class MenuWindow : Sheet
         (Width, Height) = (Math.Max(190, Math.Ceiling(Body.DesiredSize.Width)) + 2 * Edge, Math.Ceiling(Body.DesiredSize.Height) + 2 * Edge);
     }
 
-    public void ShowAbove(Point tip, Box screen) => ShowAt(tip.X, tip.Y, screen);
+    public void ShowBeside(Point tip, Side side, Box screen) => ShowAt(tip, side, screen);
 }
 
 /// <summary>All installed apps, with a search box. A click opens one; the round button keeps it in the dock.</summary>
@@ -146,11 +152,13 @@ public sealed class LauncherWindow : Sheet
         Loaded += async (_, _) => { _search.Focus(); await Fill(await Apps.ListAsync()); var fresh = await Apps.ListAsync(again: true); if (!fresh.SequenceEqual(_tiles.Select(t => t.App))) await Fill(fresh); };
     }
 
-    public void ShowAbove(Box screen, int y)
+    public void ShowBeside(Point inner, Side side, Box screen)
     {
-        var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, y - 1);
-        Height = Math.Min(Height, (y - screen.Top) / scale);
-        ShowAt((screen.Left + screen.Right) / 2.0, y - 8, screen);
+        var scale = Native.ScaleAt((screen.Left + screen.Right) / 2, (screen.Top + screen.Bottom) / 2);
+        var room = side switch { Side.Bottom => inner.Y - screen.Top, Side.Top => screen.Bottom - inner.Y, _ => screen.Height };
+        Height = Math.Min(Height, room / scale);
+        var gap = side switch { Side.Bottom => new Vector(0, -8), Side.Top => new(0, 8), Side.Left => new(8, 0), _ => new(-8, 0) };
+        ShowAt(inner + gap, side, screen);
     }
 
     /// <summary>A few rows at a time, so that the sheet can move while it fills.</summary>

@@ -28,9 +28,10 @@ static class Program
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
             case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
+            case "sides": Live.Sides(args[1], args[2], int.Parse(args[3])); break;
             case "cover": Live.Cover(args[1], args[2]); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | windows <folder> | taskbar <exe> <folder> | open <released exe> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -197,6 +198,21 @@ static class Program
         var watch = Stopwatch.StartNew();
         for (var i = 0; i < 300; i++) { view.MouseAt(new Point(500 + i % 200, 220)); view.Advance(1 / 60.0); view.Draw(); }
         Check("a frame with 60 icons is quick to work out", watch.ElapsedMilliseconds / 300.0 < 4, $"{watch.ElapsedMilliseconds / 300.0:0.00} ms");
+
+        foreach (var side in Enum.GetValues<Side>())
+        {
+            var turned = new DockView { Side = side, WantedIcon = 50, Zoom = 1.8, WidestBar = 900 };
+            turned.SetLook(new(Colors.Black, BarShape.Edge, BarFinish.Glass));
+            var size = side is Side.Left or Side.Right ? new Size(420, 1000) : new Size(1000, 260);
+            turned.Measure(size); turned.Arrange(new Rect(size));
+            var some = Enumerable.Range(0, 7).Select(T).ToList();
+            turned.Arrange(some); turned.Rise(true); turned.Settle();
+            var p = new Point(123, 45); var back = turned.ToDock(turned.ToView(p));
+            turned.MouseAt(new Point(some[5].Middle, turned.Depth - 30)); Run(turned, 1);
+            var inside = some.All(t => t.Move.X - t.Size / 2 >= 0 && t.Move.Y - t.Size / 2 >= 0 && t.Move.X + t.Size / 2 <= size.Width && t.Move.Y + t.Size / 2 <= size.Height);
+            var near = side switch { Side.Left => some[0].Move.X, Side.Top => some[0].Move.Y, Side.Right => size.Width - some[0].Move.X, _ => size.Height - some[0].Move.Y };
+            Check($"{side}: icons lie at the edge and grow", (back - p).Length < 0.001 && inside && near < 60 && turned.Hover == some[5] && some[5].Size > 83, $"{near:0} from the edge");
+        }
 
         Check("broken settings still open", Settings.Parse("{\"IconSize\":9999,\"Zoom\":-3,\"Pins\":[null,{\"Id\":\"\",\"Name\":\"x\"},{\"Id\":\"a\",\"Name\":\"A\"},{\"Id\":\"A\",\"Name\":\"B\"}],\"BarShape\":null,\"Show\":\"nonsense\"}")
             is { IconSize: 80, Zoom: 1, Pins.Count: 1, BarShape: "Dock" } s && s.When() == ShowWhen.Uncovered);

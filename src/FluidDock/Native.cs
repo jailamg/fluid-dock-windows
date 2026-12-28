@@ -393,17 +393,27 @@ internal static unsafe partial class Native
     [LibraryImport("user32.dll", EntryPoint = "FindWindowExW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint FindWindowEx(nint parent, nint after, string? className, string? title);
 
-    /// <summary>Keeps other windows off the bottom of a screen. Returns where the kept strip ends.</summary>
-    public static int Reserve(nint hwnd, Box screen, int height, bool first)
+    /// <summary>Keeps other windows off one edge of a screen. Returns where that edge is for us, beside a taskbar that is there.</summary>
+    public static int Reserve(nint hwnd, Box screen, Side side, int depth, bool first)
     {
-        var bar = new AppBar { Size = sizeof(AppBar), Hwnd = hwnd, Message = 0x8000 + 40, Edge = 3 };
+        var bar = new AppBar { Size = sizeof(AppBar), Hwnd = hwnd, Message = 0x8000 + 40, Edge = side switch { Side.Left => 0u, Side.Top => 1, Side.Right => 2, _ => 3 } };
         if (first) SHAppBarMessage(0, ref bar);
+        void Cut()
+        {
+            switch (side)
+            {
+                case Side.Left: bar.Box.Right = bar.Box.Left + depth; break;
+                case Side.Top: bar.Box.Bottom = bar.Box.Top + depth; break;
+                case Side.Right: bar.Box.Left = bar.Box.Right - depth; break;
+                default: bar.Box.Top = bar.Box.Bottom - depth; break;
+            }
+        }
         bar.Box = screen;
-        bar.Box.Top = screen.Bottom - height;
-        SHAppBarMessage(2, ref bar); // moves the lower edge above a taskbar that is there
-        bar.Box.Top = bar.Box.Bottom - height;
+        Cut();
+        SHAppBarMessage(2, ref bar); // moves it beside a taskbar
+        Cut();
         SHAppBarMessage(3, ref bar);
-        return bar.Box.Bottom;
+        return side switch { Side.Left => bar.Box.Left, Side.Top => bar.Box.Top, Side.Right => bar.Box.Right, _ => bar.Box.Bottom };
     }
 
     public static void Unreserve(nint hwnd)

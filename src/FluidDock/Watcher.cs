@@ -13,18 +13,19 @@ public sealed class Watcher : IDisposable
     private readonly ConcurrentDictionary<nint, (uint Process, string? Exe, string? AppId, string? ExeName)> _known = [];
     private readonly CancellationTokenSource _stop = new();
     private volatile object _dock = default(Box), _screen = default(Box);
+    private volatile Side _side;
     private nint _front;
     private bool _binFull;
     private int _round, _atEdge;
 
     /// <summary>Raised on the watcher's thread, only when something changed.</summary>
     public event Action<Seen>? Changed;
-    /// <summary>The mouse rests at the bottom of another screen.</summary>
+    /// <summary>The mouse rests at the same edge of another screen.</summary>
     public event Action<Spot>? AskedElsewhere;
     public event Action? Tick;
 
     /// <summary>Where the dock is, in real pixels, and its whole screen.</summary>
-    public void DockIsAt(Box dock, Box screen) => (_dock, _screen) = (dock, screen);
+    public void DockIsAt(Box dock, Box screen, Side side) => (_dock, _screen, _side) = (dock, screen, side);
 
     public void Start() => _ = Task.Run(async () =>
     {
@@ -89,8 +90,11 @@ public sealed class Watcher : IDisposable
         if (AskedElsewhere is null || !Native.GetCursorPos(out var mouse) || Native.MouseButtonDown
             || (mouse.X >= screen.Left && mouse.X < screen.Right && mouse.Y >= screen.Top && mouse.Y < screen.Bottom)) { _atEdge = 0; return; }
         var other = System.Windows.Forms.Screen.FromPoint(new(mouse.X, mouse.Y)).Bounds;
-        var middle = Math.Abs(mouse.X - (other.Left + other.Width / 2)) < other.Width * 0.3;
-        _atEdge = middle && mouse.Y >= other.Bottom - 2 ? _atEdge + 1 : 0;
+        var middle = _side is Side.Left or Side.Right
+            ? Math.Abs(mouse.Y - (other.Top + other.Height / 2)) < other.Height * 0.3
+            : Math.Abs(mouse.X - (other.Left + other.Width / 2)) < other.Width * 0.3;
+        var there = _side switch { Side.Left => mouse.X <= other.Left + 1, Side.Top => mouse.Y <= other.Top + 1, Side.Right => mouse.X >= other.Right - 2, _ => mouse.Y >= other.Bottom - 2 };
+        _atEdge = middle && there ? _atEdge + 1 : 0;
         if (_atEdge == 2) AskedElsewhere(mouse);
     }
 }

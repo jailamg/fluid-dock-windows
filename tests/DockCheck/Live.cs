@@ -262,6 +262,12 @@ static class Live
                 ((RangeValuePattern)slider.GetCurrentPattern(RangeValuePattern.Pattern)).SetValue(34);
                 Thread.Sleep(900);
                 Tell("and a smaller one", Width() < before * 0.8, Width());
+                ((SelectionItemPattern)Part("Left", ControlType.RadioButton)!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                Thread.Sleep(1300);
+                Tell("it moves to the left while Settings is open", Visible(s.Left + 24, s.Top + s.Height / 2) && !Visible(s.Left + s.Width / 2, s.Bottom - 24));
+                ((SelectionItemPattern)Part("Bottom", ControlType.RadioButton)!.GetCurrentPattern(SelectionItemPattern.Pattern)).Select();
+                Thread.Sleep(1300);
+                Tell("and back to the bottom", Visible(s.Left + s.Width / 2, s.Bottom - 24));
                 foreach (var w in Own().Where(w => Native.Title(w).Contains("settings"))) Native.AskToClose(w);
                 Thread.Sleep(500);
             }
@@ -287,6 +293,63 @@ static class Live
             Tell("the dock answers afterwards", Answers());
             Calm(s.Left + s.Width / 2, s);
             Tell("the menu still opens", Choose("Dock settings…") && Part("Icon size", ControlType.Slider) is not null);
+        }
+        catch (Interrupted) { Console.WriteLine("the user moved the mouse; stopped"); }
+        finally
+        {
+            if (!_app.HasExited) _app.Kill();
+            if (_at.X != 0) SetCursorPos(home.X, home.Y);
+            Native.BringForward(front);
+        }
+    }
+
+    /// <summary>The other three edges: calling the dock, its menu, taking an icon off, the list of apps, and keeping room.</summary>
+    public static void Sides(string exe, string folder, int wait)
+    {
+        _folder = folder;
+        Directory.CreateDirectory(folder);
+        for (var i = 0; Idle() < 20; i++) { if (i >= wait) { Console.WriteLine("the PC is in use; not run"); return; } Thread.Sleep(1000); }
+        Environment.SetEnvironmentVariable("DOCK_TRACE", Path.Combine(folder, "trace.txt"));
+        Native.GetCursorPos(out var home);
+        var front = Native.GetForegroundWindow();
+        var s = System.Windows.Forms.Screen.PrimaryScreen!.Bounds;
+        void Whole(string name) { using var b = new System.Drawing.Bitmap(s.Width, s.Height); using (var g = System.Drawing.Graphics.FromImage(b)) g.CopyFromScreen(s.Left, s.Top, 0, 0, b.Size); b.Save(Path.Combine(folder, name + ".png")); }
+        try
+        {
+            foreach (var side in new[] { Side.Left, Side.Right, Side.Top })
+            {
+                Console.WriteLine($"  {side}");
+                var settings = Directory.CreateDirectory(Path.Combine(folder, side.ToString())).FullName;
+                File.WriteAllText(Path.Combine(settings, "settings.json"), $$"""{"Position":"{{side}}","Show":"Always"}""");
+                var before = System.Windows.Forms.Screen.GetWorkingArea(System.Drawing.Point.Empty);
+                _app = Start(exe, settings);
+                Thread.Sleep(2500);
+                var room = System.Windows.Forms.Screen.GetWorkingArea(System.Drawing.Point.Empty);
+                Tell("keeps room at its own edge only", side switch { Side.Left => room.Left > 60 && room.Right == before.Right, Side.Right => room.Right < before.Right - 60 && room.Left == before.Left, _ => room.Top > 60 && room.Bottom == before.Bottom }, room);
+                // x along the dock, deep from the edge
+                (int X, int Y) At(int along, int deep) => side switch { Side.Left => (s.Left + deep, s.Top + along), Side.Right => (s.Right - 1 - deep, s.Top + along), _ => (s.Left + along, s.Top + deep) };
+                void Go(int along, int deep, int ms) { var (x, y) = At(along, deep); Move(x, y, ms); }
+                Go(Find("Notepad"), 300, 100); Go(Find("Notepad"), 0, 200); Thread.Sleep(700);
+                Tell("under the mouse at the very edge", Ours());
+                Go(Find("Notepad"), 30, 100); Thread.Sleep(500);
+                Whole(side + "-hover");
+                if (Press(right: true)) { Tell("the menu opens", Part("Remove from Dock", ControlType.Button) is not null); Thread.Sleep(500); Whole(side + "-menu"); Escape(); Thread.Sleep(500); }
+                var off = Find("Calculator");
+                Go(off, 30, 200); Thread.Sleep(300);
+                if (Ours())
+                {
+                    mouse_event(2, 0, 0, 0, 0);
+                    try { Thread.Sleep(60); Go(off + 12, 45, 60); Go(off, 230, 300); Thread.Sleep(400); Whole(side + "-drag"); } finally { mouse_event(4, 0, 0, 0, 0); }
+                    Thread.Sleep(900);
+                }
+                Tell("dragging inwards removes", Find("Calculator") < 0);
+                Go(Tiles()[0].X, 30, 200); Thread.Sleep(400);
+                if (Press()) { Tell("the list of apps opens", Part("Search apps", ControlType.Edit) is not null); Thread.Sleep(900); Whole(side + "-apps"); Escape(); Thread.Sleep(400); }
+                foreach (var w in Own().Where(w => Native.Title(w) == "Fluid Dock")) Native.AskToClose(w);
+                if (!_app.WaitForExit(4000)) { Tell("it closes", false); _app.Kill(); }
+                Thread.Sleep(500);
+                Tell("gives the room back", System.Windows.Forms.Screen.GetWorkingArea(System.Drawing.Point.Empty) == before);
+            }
         }
         catch (Interrupted) { Console.WriteLine("the user moved the mouse; stopped"); }
         finally

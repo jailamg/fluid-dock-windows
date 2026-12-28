@@ -30,11 +30,12 @@ public partial class SettingsWindow : Window
 
         void ExplainShow() => ShowHelp.Text = _settings.When() switch
         {
-            ShowWhen.Always => "Other windows stop above the dock.",
-            ShowWhen.Uncovered => "Sinks away when a window needs the room. Move the mouse to the bottom of the screen to call it.",
-            _ => "Move the mouse to the bottom of the screen to call it.",
+            ShowWhen.Always => "Other windows stop beside the dock.",
+            ShowWhen.Uncovered => "Sinks away when a window needs the room. Move the mouse to that edge of the screen to call it.",
+            _ => "Move the mouse to that edge of the screen to call it.",
         };
         ExplainShow();
+        Choices(SideChoices, [("Bottom", Side.Bottom), ("Left", Side.Left), ("Right", Side.Right), ("Top", Side.Top)], _settings.Side(), v => _settings.Position = v.ToString());
         Choices(ShowChoices, [("Always", nameof(ShowWhen.Always)), ("When nothing covers it", nameof(ShowWhen.Uncovered)), ("Only when called", nameof(ShowWhen.OnHover))],
             _settings.When().ToString(), v => { _settings.Show = v; ExplainShow(); });
         Choices(OpenChoices, [("Show", true), ("Hide", false)], _settings.ShowOpenApps, v => _settings.ShowOpenApps = v);

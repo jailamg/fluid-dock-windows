@@ -50,7 +50,10 @@
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                 <StackPanel Margin="24,20">
                     <TextBlock Text="Dock" Style="{StaticResource PageTitle}"/>
-                    <TextBlock Text="Drag icons to change their order, or up and off to remove them. Drop apps, files and folders on the dock to add them." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <TextBlock Text="Drag icons to change their order, or away from the dock to remove them. Drop apps, files and folders on the dock to add them." Style="{StaticResource Help}" Margin="0,0,0,16"/>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel><TextBlock Text="Position on the screen" Style="{StaticResource Heading}"/><WrapPanel x:Name="SideChoices"/></StackPanel>
+                    </Border>
                     <Border Style="{StaticResource Group}">
                         <StackPanel>
                             <TextBlock Text="Icon size" Style="{StaticResource Heading}" Margin="0,0,0,2"/>
@@ -76,7 +79,7 @@
                         <StackPanel>
                             <TextBlock Text="More than one screen" Style="{StaticResource Heading}"/>
                             <WrapPanel x:Name="ScreenChoices"/>
-                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="To move it, hold the mouse at the bottom middle of another screen."/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="To move it, hold the mouse at the middle of the same edge on another screen."/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource Group}">

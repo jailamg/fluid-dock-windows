@@ -2,6 +2,9 @@ using System.Text.Json;
 
 namespace FluidDock;
 
+/// <summary>The edge of the screen the dock lies on.</summary>
+public enum Side { Bottom, Top, Left, Right }
+
 public enum ShowWhen { Always, Uncovered, OnHover }
 
 /// <summary>Something the user keeps in the dock. The id is an app ("shell:AppsFolder\…") or the path of a file or folder.</summary>
@@ -17,6 +20,7 @@ public sealed class Settings
     public double IconSize { get; set; } = 50;
     /// <summary>How large an icon gets under the mouse; 1 is off.</summary>
     public double Zoom { get; set; } = 1.7;
+    public string Position { get; set; } = nameof(FluidDock.Side.Bottom);
     public string Show { get; set; } = nameof(ShowWhen.Uncovered);
     /// <summary>Apps that are open but not kept in the dock are shown too.</summary>
     public bool ShowOpenApps { get; set; } = true;
@@ -28,6 +32,7 @@ public sealed class Settings
     public string BarShape { get; set; } = "Dock";
     public string BarFinish { get; set; } = "Glass";
 
+    public Side Side() => Enum.TryParse<Side>(Position, true, out var side) && Enum.IsDefined(side) ? side : FluidDock.Side.Bottom;
     public ShowWhen When() => Enum.TryParse<ShowWhen>(Show, true, out var when) && Enum.IsDefined(when) ? when : ShowWhen.Uncovered;
 
     public static string Folder
@@ -56,6 +61,7 @@ public sealed class Settings
         s.Pins = s.Pins?.Where(p => p is { Id.Length: > 0, Name: not null }).DistinctBy(p => p.Id.ToLowerInvariant()).ToList();
         s.IconSize = Math.Clamp(s.IconSize, SmallestIcon, LargestIcon);
         s.Zoom = Math.Clamp(s.Zoom, 1, LargestZoom);
+        s.Position ??= start.Position;
         s.Show ??= start.Show;
         s.BarColour ??= start.BarColour;
         s.BarShape ??= start.BarShape;

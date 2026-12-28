@@ -48,6 +48,44 @@ public sealed class DockView : FrameworkElement
     protected override Size MeasureOverride(Size available) => available;
     protected override Size ArrangeOverride(Size size) { Dispatcher.BeginInvoke(Wake); return size; }
 
+    // ---- Which edge ----
+
+    // Everything is worked out as if the dock lies at the bottom: x runs along the edge, y grows towards it.
+    // Only drawing and the mouse turn that into the real place.
+
+    private Side _side;
+    public Side Side
+    {
+        get => _side;
+        set
+        {
+            _side = value;
+            _drops.Transform = _bar.Transform = null;
+            InvalidateArrange();
+        }
+    }
+
+    private bool Upright => _side is Side.Left or Side.Right;
+    /// <summary>The window along the edge, and from the edge into the screen.</summary>
+    public double Length => Upright ? ActualHeight : ActualWidth;
+    public double Depth => Upright ? ActualWidth : ActualHeight;
+
+    /// <summary>From a place in this view to a place in the dock, or back: the same step does both, except on the left.</summary>
+    public Point ToDock(Point p) => _side switch
+    {
+        Side.Top => new(p.X, Depth - p.Y), Side.Left => new(p.Y, Depth - p.X), Side.Right => new(p.Y, p.X), _ => p,
+    };
+
+    public Point ToView(Point p) => _side switch
+    {
+        Side.Top => new(p.X, Depth - p.Y), Side.Left => new(Depth - p.Y, p.X), Side.Right => new(p.Y, p.X), _ => p,
+    };
+
+    private Matrix Turn => _side switch
+    {
+        Side.Top => new(1, 0, 0, -1, 0, Depth), Side.Left => new(0, 1, -1, 0, Depth, 0), Side.Right => new(0, 1, 1, 0, 0, 0), _ => Matrix.Identity,
+    };
+
     // ---- What it shows ----
 
     public List<Tile> Tiles { get; } = [];
@@ -95,8 +133,8 @@ public sealed class DockView : FrameworkElement
     public double BarHeight => Icon + 2 * Pad;
     /// <summary>From the edge of the screen to the top of the bar at rest.</summary>
     public double RestHeight => BarHeight + Gap;
-    /// <summary>Room for the largest icon, its hop and its label.</summary>
-    public double NeededHeight => Math.Ceiling(RestHeight + WantedIcon * (Settings.LargestZoom - 1) + WantedIcon * 0.75 + 130);
+    /// <summary>Room for the largest icon, its hop and its label, which is beside the icon on the left and right.</summary>
+    public double NeededDepth => (Upright ? 190 : 0) + Math.Ceiling(RestHeight + WantedIcon * (Settings.LargestZoom - 1) + WantedIcon * 0.75 + 130);
     public double RestWidth => Tiles.Where(t => !t.Leaving).Sum(SlotWidth) + 2 * SidePad;
 
     private void FitIcons()
@@ -131,14 +169,14 @@ public sealed class DockView : FrameworkElement
 
     private double RestMiddle(Tile tile)
     {
-        var left = (ActualWidth - Tiles.Sum(t => SlotWidth(t) * t.Presence.Value)) / 2;
+        var left = (Length - Tiles.Sum(t => SlotWidth(t) * t.Presence.Value)) / 2;
         foreach (var t in Tiles)
         {
             var width = SlotWidth(t) * t.Presence.Value;
             if (t == tile) return left + width / 2 + t.Shift.Value;
             left += width;
         }
-        return ActualWidth / 2;
+        return Length / 2;
     }
 
     private void TakeOut(Tile tile)
@@ -218,8 +256,8 @@ public sealed class DockView : FrameworkElement
     {
         if (_dragged is null) return;
         _dragAt = at;
-        (_dragX.Target, _dragY.Target) = (at.X, Math.Max(at.Y + Icon / 2, Icon * 1.12 + 52)); // stays whole, with room for its label
-        DraggedOff = at.Y < ActualHeight - RestHeight - Icon * 0.7;
+        (_dragX.Target, _dragY.Target) = (at.X, Math.Max(at.Y + Icon / 2, Icon * 1.12 + (Upright ? 110 : 52))); // stays whole, with room for its label
+        DraggedOff = at.Y < Depth - RestHeight - Icon * 0.7;
         _dragged.Presence.Target = DraggedOff ? 0 : 1;
         Wake();
     }
@@ -366,7 +404,7 @@ public sealed class DockView : FrameworkElement
                 d.Y += d.SpeedY * dt;
                 var inBar = d.X > _barLeft && d.X < _barRight && d.Y > _barTop;
                 if (inBar) _water.Push(PlaceOf(d.X), 0.02, -d.Size * 9);
-                if (inBar || d.Y > ActualHeight + 10) _falling.RemoveAt(i); else _falling[i] = d;
+                if (inBar || d.Y > Depth + 10) _falling.RemoveAt(i); else _falling[i] = d;
             }
         }
     }
@@ -386,13 +424,13 @@ public sealed class DockView : FrameworkElement
     private void Place()
     {
         var total = Tiles.Sum(t => SlotWidth(t) * Math.Max(0, t.Presence.Value));
-        double middle = ActualWidth / 2, left = middle - total / 2, right = left + total;
+        double middle = Length / 2, left = middle - total / 2, right = left + total;
         double rise = _rise.Value, spread = Math.Max(0, _spread.Value);
         var sunk = (1 - rise) * (RestHeight + 6);
-        _barBottom = ActualHeight - Gap + sunk;
+        _barBottom = Depth - Gap + sunk;
         // An attached bar must not come off the edge when it swings.
-        if (_shape == BarShape.Edge && _barBottom < ActualHeight) _barBottom = ActualHeight;
-        _barTop = ActualHeight - Gap + sunk - BarHeight;
+        if (_shape == BarShape.Edge && _barBottom < Depth) _barBottom = Depth;
+        _barTop = Depth - Gap + sunk - BarHeight;
         double Gather(double x) => middle + (x - middle) * (0.12 + 0.88 * spread);
         (_barLeft, _barRight) = (Gather(Stretch(left) - SidePad), Gather(Stretch(right) + SidePad));
 
@@ -414,17 +452,25 @@ public sealed class DockView : FrameworkElement
 
     public void Draw()
     {
-        if (ActualWidth < 1) return;
+        if (Length < 1) return;
         Place();
         foreach (var t in Tiles)
         {
             var squash = Math.Clamp(t.Squash.Value, -0.3, 0.3);
-            (t.Scale.ScaleX, t.Scale.ScaleY) = (t.Size * (1 + squash), t.Size * (1 - squash));
+            double along = t.Size * (1 + squash), deep = t.Size * (1 - squash);
+            (t.Scale.ScaleX, t.Scale.ScaleY) = Upright ? (deep, along) : (along, deep);
+            var at = ToView(new(t.Middle, t.Bottom - deep / 2)); // pictures stay upright; only their place turns
             // On whole pixels at rest, where the eye has time to see the difference.
             var still = !t.Moving && _near.Value < 0.001 && _rise.Resting(0.001) && _spread.Resting(0.001) && t != _dragged;
-            (t.Move.X, t.Move.Y) = still ? (Snap(t.Middle - t.Size / 2) + t.Size / 2, Snap(t.Bottom)) : (t.Middle, t.Bottom);
+            (t.Move.X, t.Move.Y) = still ? (Snap(at.X - t.Size / 2) + t.Size / 2, Snap(at.Y - t.Size / 2) + t.Size / 2) : (at.X, at.Y);
         }
         _water.Reach(PlaceOf(_mouse.Value), Math.Max(0.05, Icon * 1.9 / Math.Max(1, _barRight - _barLeft)), Icon * 0.15 * Math.Max(0, _near.Value) * (Zoom > 1.01 ? 1 : 0.6));
+        if (_bar.Transform is null || _bar.Transform.Value != Turn)
+        {
+            var turn = new MatrixTransform(Turn);
+            turn.Freeze();
+            _bar.Transform = _drops.Transform = turn;
+        }
         DrawBar();
         DrawDrops();
         DrawLabel();
@@ -442,12 +488,12 @@ public sealed class DockView : FrameworkElement
         {
             // While it is away, a line nobody can see waits for the mouse. It also keeps the Windows taskbar from coming up here.
             var width = Math.Max(200, RestWidth);
-            context.DrawRectangle(Unseen, null, new Rect((ActualWidth - width) / 2, ActualHeight - 2, width, 2));
+            context.DrawRectangle(Unseen, null, new Rect((Length - width) / 2, Depth - 2, width, 2));
         }
         else
         {
             // Down to the edge of the screen, and up to the tops of the icons, so the mouse does not fall between them.
-            context.DrawRectangle(Unseen, null, new Rect(_barLeft, _barTop, Math.Max(1, _barRight - _barLeft), Math.Max(1, ActualHeight - _barTop)));
+            context.DrawRectangle(Unseen, null, new Rect(_barLeft, _barTop, Math.Max(1, _barRight - _barLeft), Math.Max(1, Depth - _barTop)));
             var up = Icon * (Zoom - 1) * Math.Max(0, _near.Value);
             if (up > 1) context.DrawRectangle(Unseen, null, new Rect(Math.Max(_barLeft, _mouse.Value - Icon * 1.6), _barTop - up + Pad, Math.Min(_barRight, _mouse.Value + Icon * 1.6) - Math.Max(_barLeft, _mouse.Value - Icon * 1.6) is > 0 and var w ? w : 1, up));
         }
@@ -546,9 +592,11 @@ public sealed class DockView : FrameworkElement
         _label.Opacity = Math.Clamp(_labelShown.Value, 0, 1);
         _labelScale.ScaleX = _labelScale.ScaleY = 0.7 + 0.3 * Math.Max(0, _labelShown.Value);
         if (_labelled is null) return;
-        var half = _labelWidth / 2 + 6;
-        _labelMove.X = Snap(Math.Clamp(_labelX.Value, half, Math.Max(half, ActualWidth - half)));
-        _labelMove.Y = Snap(Math.Max(40, _labelled.Bottom - _labelled.Size - 10));
+        // Beyond the inner edge of the icon, on whichever side that is
+        double halfWidth = _labelWidth / 2 + 6, halfHeight = 20, away = Upright ? _labelWidth / 2 + 10 : 29;
+        var place = ToView(new(_labelX.Value, _labelled.Bottom - _labelled.Size - away));
+        _labelMove.X = Snap(Math.Clamp(place.X, halfWidth, Math.Max(halfWidth, ActualWidth - halfWidth)));
+        _labelMove.Y = Snap(Math.Clamp(place.Y, halfHeight, Math.Max(halfHeight, ActualHeight - halfHeight)));
     }
 
     private void WriteLabel(string text)
@@ -558,16 +606,15 @@ public sealed class DockView : FrameworkElement
         { MaxTextWidth = 260, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
         _labelWidth = words.WidthIncludingTrailingWhitespace + 26;
         using var context = _label.RenderOpen();
-        // Drawn above the point (0, 0), with a small drop pointing at the icon
-        context.DrawRoundedRectangle(_labelFill, _edge, new Rect(-_labelWidth / 2, -33, _labelWidth, 28), 14, 14);
-        context.DrawText(words, new Point(-_labelWidth / 2 + 13, -33 + (28 - words.Height) / 2));
+        context.DrawRoundedRectangle(_labelFill, _edge, new Rect(-_labelWidth / 2, -14, _labelWidth, 28), 14, 14);
+        context.DrawText(words, new Point(-_labelWidth / 2 + 13, -words.Height / 2));
     }
 
     public void Paint(Tile tile, ImageSource? picture)
     {
         using var context = tile.Picture.RenderOpen();
-        if (picture is not null) context.DrawImage(picture, new Rect(-0.5, -1, 1, 1));
-        else if (tile.Kind != TileKind.Line && tile.Kind != TileKind.Gap) context.DrawRoundedRectangle(_line, null, new Rect(-0.5, -1, 1, 1), 0.24, 0.24);
+        if (picture is not null) context.DrawImage(picture, new Rect(-0.5, -0.5, 1, 1));
+        else if (tile.Kind != TileKind.Line && tile.Kind != TileKind.Gap) context.DrawRoundedRectangle(_line, null, new Rect(-0.5, -0.5, 1, 1), 0.24, 0.24);
     }
 
     /// <summary>Nine dots on a raised square: all apps.</summary>
@@ -576,12 +623,11 @@ public sealed class DockView : FrameworkElement
         using var context = tile.Picture.RenderOpen();
         var back = new LinearGradientBrush(Color.FromRgb(0x5B, 0x8D, 0xFF), Color.FromRgb(0x8E, 0x5B, 0xF0), 60);
         back.Freeze();
-        context.DrawRoundedRectangle(back, null, new Rect(-0.5, -1, 1, 1), 0.24, 0.24);
-        for (var i = 0; i < 9; i++) context.DrawRoundedRectangle(Brushes.White, null, new Rect(-0.29 + i % 3 * 0.215, -0.79 + i / 3 * 0.215, 0.15, 0.15), 0.045, 0.045);
+        context.DrawRoundedRectangle(back, null, new Rect(-0.5, -0.5, 1, 1), 0.24, 0.24);
+        for (var i = 0; i < 9; i++) context.DrawRoundedRectangle(Brushes.White, null, new Rect(-0.29 + i % 3 * 0.215, -0.29 + i / 3 * 0.215, 0.15, 0.15), 0.045, 0.045);
     }
 
-    /// <summary>Where a menu for this tile points at, in this view.</summary>
-    public Point TopOf(Tile tile) => new(tile.Middle, _barTop + BarHeight - Pad - tile.Size - 8);
-
-    public double BarTop => _barTop;
+    /// <summary>Where a menu points at, in this view: the inner edge of a tile, or of the bar at some place along it.</summary>
+    public Point TipOf(Tile tile) => ToView(new(tile.Middle, _barTop + BarHeight - Pad - tile.Size - 8));
+    public Point TipAt(double along) => ToView(new(along, _barTop - 8));
 }

@@ -45,8 +45,8 @@ public sealed class DockWindow : Window
         PreviewMouseMove += OnMove;
         PreviewMouseLeftButtonDown += OnDown;
         PreviewMouseLeftButtonUp += OnUp;
-        PreviewMouseRightButtonUp += (_, e) => OpenMenu(_view.TileAt(e.GetPosition(_view).X));
-        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && _view.TileAt(e.GetPosition(_view).X) is { Kind: TileKind.App } t) Start(t); };
+        PreviewMouseRightButtonUp += (_, e) => OpenMenu(_view.TileAt(At(e).X));
+        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.Middle && _view.TileAt(At(e).X) is { Kind: TileKind.App } t) Start(t); };
         LostMouseCapture += (_, _) => { if (_dragging) FinishDrag(false); _pressing = false; };
         DragEnter += OnDragOver;
         DragOver += OnDragOver;
@@ -103,35 +103,65 @@ public sealed class DockWindow : Window
         var (all, work) = (screen.Bounds, screen.WorkingArea);
         _screen = new Box { Left = all.Left, Top = all.Top, Right = all.Right, Bottom = all.Bottom };
         _scale = Native.ScaleAt(all.Left + all.Width / 2, all.Top + all.Height / 2);
-        _view.WidestBar = all.Width / _scale - 40;
+        _view.WidestBar = (_view.Side is Side.Left or Side.Right ? all.Height : all.Width) / _scale - 40;
 
-        var bottom = work.Bottom;
-        if (_settings.When() == ShowWhen.Always)
-        {
-            bottom = Native.Reserve(_hwnd, _screen, (int)Math.Ceiling((_view.RestHeight + 4) * _scale), first: !_reserved);
-            _reserved = true;
-        }
-        else if (_reserved)
+        var side = _view.Side;
+        if (_reserved && (_settings.When() != ShowWhen.Always || side != _reservedSide))
         {
             Native.Unreserve(_hwnd);
             _reserved = false;
-            bottom = System.Windows.Forms.Screen.FromPoint(_on).WorkingArea.Bottom;
+            work = System.Windows.Forms.Screen.FromPoint(_on).WorkingArea;
         }
-        var height = (int)Math.Ceiling(_view.NeededHeight * _scale);
-        Native.Place(_hwnd, all.Left, bottom - height, all.Width, height);
-        _bottom = bottom;
+        _edge = side switch { Side.Left => work.Left, Side.Top => work.Top, Side.Right => work.Right, _ => work.Bottom };
+        if (_settings.When() == ShowWhen.Always)
+        {
+            _edge = Native.Reserve(_hwnd, _screen, side, (int)Math.Ceiling((_view.RestHeight + 4) * _scale), first: !_reserved);
+            (_reserved, _reservedSide) = (true, side);
+        }
+        var depth = (int)Math.Ceiling(_view.NeededDepth * _scale);
+        switch (side)
+        {
+            case Side.Top: Native.Place(_hwnd, all.Left, _edge, all.Width, depth); break;
+            case Side.Left: Native.Place(_hwnd, _edge, all.Top, depth, all.Height); break;
+            case Side.Right: Native.Place(_hwnd, _edge - depth, all.Top, depth, all.Height); break;
+            default: Native.Place(_hwnd, all.Left, _edge - depth, all.Width, depth); break;
+        }
         LoadPictures();
         TellWatcher();
     }
 
-    private int _bottom;
+    /// <summary>The edge the dock lies on: x for left and right, y for top and bottom.</summary>
+    private int _edge;
+    private Side _reservedSide;
+
+    /// <summary>The inner side of the bar at rest, in the middle of the screen.</summary>
+    private Point InnerMiddle
+    {
+        get
+        {
+            var deep = (int)(_view.RestHeight * _scale);
+            double x = (_screen.Left + _screen.Right) / 2.0, y = (_screen.Top + _screen.Bottom) / 2.0;
+            return _view.Side switch { Side.Left => new(_edge + deep, y), Side.Top => new(x, _edge + deep), Side.Right => new(_edge - deep, y), _ => new(x, _edge - deep) };
+        }
+    }
 
     private void TellWatcher()
     {
         var half = (int)(_view.RestWidth * _scale / 2);
-        var middle = (_screen.Left + _screen.Right) / 2;
-        _watcher.DockIsAt(new Box { Left = middle - half, Right = middle + half, Top = _bottom - (int)(_view.RestHeight * _scale), Bottom = _bottom }, _screen);
+        var inner = InnerMiddle;
+        int x = (int)inner.X, y = (int)inner.Y;
+        _watcher.DockIsAt(_view.Side switch
+        {
+            Side.Left => new Box { Left = _edge, Right = x, Top = y - half, Bottom = y + half },
+            Side.Right => new Box { Left = x, Right = _edge, Top = y - half, Bottom = y + half },
+            Side.Top => new Box { Left = x - half, Right = x + half, Top = _edge, Bottom = y },
+            _ => new Box { Left = x - half, Right = x + half, Top = y, Bottom = _edge },
+        }, _screen, _view.Side);
     }
+
+    /// <summary>Where the mouse is, counted along the dock and towards its edge.</summary>
+    private Point At(MouseEventArgs? e) => _view.ToDock(e?.GetPosition(_view) ?? Mouse.GetPosition(_view));
+    private Point At(DragEventArgs e) => _view.ToDock(e.GetPosition(_view));
 
     private void OnTick()
     {
@@ -179,6 +209,13 @@ public sealed class DockWindow : Window
 
     private void ReadSettings()
     {
+        if (_view.Side != _settings.Side())
+        {
+            // Gone from the old edge before it comes up at the new one.
+            _view.Rise(false);
+            _view.Settle();
+            _view.Side = _settings.Side();
+        }
         _look = Look.From(_settings);
         _view.SetLook(_look);
         (_view.WantedIcon, _view.Zoom) = (_settings.IconSize, _settings.Zoom);
@@ -318,8 +355,11 @@ public sealed class DockWindow : Window
 #if DEBUG
         if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace)
         {
-            var x = ActualWidth / 2 - _view.RestWidth / 2;
-            File.WriteAllLines(trace + ".tiles", order.Select(t => { var w = (t.Kind == TileKind.Line ? 0.34 : 1.16) * _view.Icon; x += w; return $"{(int)(x - w / 2 + _view.Icon * 0.13)}|{t.Kind}|{t.Pinned}|{t.Windows.Count}|{t.Name}"; }));
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, () => // once the window has its new size
+            {
+                var x = _view.Length / 2 - _view.RestWidth / 2;
+                File.WriteAllLines(trace + ".tiles", order.Select(t => { var w = (t.Kind == TileKind.Line ? 0.34 : 1.16) * _view.Icon; x += w; return $"{(int)(x - w / 2 + _view.Icon * 0.13)}|{t.Kind}|{t.Pinned}|{t.Windows.Count}|{t.Name}"; }));
+            });
         }
 #endif
     }
@@ -392,7 +432,7 @@ public sealed class DockWindow : Window
 
     private void OnDown(object sender, MouseButtonEventArgs e)
     {
-        _pressedAt = e.GetPosition(_view);
+        _pressedAt = At(e);
         _pressed = _view.TileAt(_pressedAt.X);
         if (_pressed is null) return;
         _pressing = true;
@@ -404,7 +444,7 @@ public sealed class DockWindow : Window
 
     private void OnMove(object sender, MouseEventArgs e)
     {
-        var at = e.GetPosition(_view);
+        var at = At(e);
         if (_dragging) { DragTo(at); return; }
         if (_pressing && _pressed is { CanMove: true } && (at - _pressedAt).Length > 7)
         {
@@ -443,10 +483,10 @@ public sealed class DockWindow : Window
         var tile = _pressed!;
         tile.Press.Target = 0;
         if (_dragging) FinishDrag(_view.DraggedOff);
-        else if (_view.TileAt(e.GetPosition(_view).X) == tile && MouseHere) Click(tile);
+        else if (_view.TileAt(At(e).X) == tile && MouseHere) Click(tile);
         _pressing = false;
         ReleaseMouseCapture();
-        _view.MouseAt(MouseHere ? e.GetPosition(_view) : null);
+        _view.MouseAt(MouseHere ? At(e) : null);
         Consider(420);
         e.Handled = true;
     }
@@ -541,16 +581,16 @@ public sealed class DockWindow : Window
 
         _view.Held = true;
         _view.Wake();
-        var at = tile is null ? new Point(Mouse.GetPosition(_view).X, _view.BarTop - 8) : _view.TopOf(tile);
+        var at = tile is null ? _view.TipAt(At((MouseEventArgs?)null).X) : _view.TipOf(tile);
         _menu = new MenuWindow(rows, _look);
         _menu.Closed += (_, _) =>
         {
             _menu = null;
             _view.Held = false;
-            _view.MouseAt(MouseHere ? Mouse.GetPosition(_view) : null);
+            _view.MouseAt(MouseHere ? At((MouseEventArgs?)null) : null);
             Consider(420);
         };
-        _menu.ShowAbove(_view.PointToScreen(at), _screen);
+        _menu.ShowBeside(_view.PointToScreen(at), _view.Side, _screen);
     }
 
     private bool _asking;
@@ -575,7 +615,7 @@ public sealed class DockWindow : Window
         _view.MouseAt(null);
         _view.Held = true; // the icons stay small under the sheet
         ShowOrHide();
-        _launcher.ShowAbove(_screen, _bottom - (int)(_view.RestHeight * _scale));
+        _launcher.ShowBeside(InnerMiddle, _view.Side, _screen);
     }
 
     private void Pin(Pin pin, int at = -1)
@@ -615,7 +655,7 @@ public sealed class DockWindow : Window
     {
         if (e.Data.GetDataPresent(AppFormat)) return ("add", null);
         if (files.Length == 0) return ("", null);
-        var on = _view.TileAt(e.GetPosition(_view).X);
+        var on = _view.TileAt(At(e).X);
         if (on is { Kind: TileKind.Bin }) return ("bin", on);
         var documents = files.All(f => !Apps.IsProgram(f));
         if (documents && on is { Kind: TileKind.App }) return on.Exe is not null && File.Exists(on.Exe) ? ("open", on) : ("", null);
@@ -630,7 +670,7 @@ public sealed class DockWindow : Window
         var files = FilesIn(e);
         var (kind, _) = DropMeans(e, files);
         e.Effects = kind switch { "bin" => e.AllowedEffects & DragDropEffects.Move, "open" or "add" => e.AllowedEffects & (DragDropEffects.Copy | DragDropEffects.Link), _ => DragDropEffects.None };
-        if (kind == "add") ShowGap(e.GetPosition(_view).X, files.Length == 0 || files.Any(Apps.IsProgram)); else RemoveGap();
+        if (kind == "add") ShowGap(At(e).X, files.Length == 0 || files.Any(Apps.IsProgram)); else RemoveGap();
         ShowOrHide();
     }
 
