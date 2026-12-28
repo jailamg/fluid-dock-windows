@@ -29,13 +29,15 @@ static class Program
             case "windows": Windows(args[1]); break;
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
+            case "update": Live.Update(args[1], args[2], args[3]); break;
+            case "github": Live.UpdateFromGitHub(args[1], args[2], args[3]); break;
             case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
             case "sides": Live.Sides(args[1], args[2], int.Parse(args[3])); break;
             case "cover": Live.Cover(args[1], args[2]); break;
             case "theme": Live.Theme(args[1], args[2], int.Parse(args[3])); break;
             case "features": Live.Features(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
-            case "live": Live.Run(args[1], args[2], int.Parse(args[3])); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait>"); return 2;
+            case "live": Live.Run(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | update <older exe> <newer exe> <folder> | github <older exe> <version> <folder> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait> [always]"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -154,6 +156,8 @@ static class Program
         Shot(settings, "settings-themes");
         ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[3]).IsChecked = true;
         Shot(settings, "settings-profiles");
+        ((System.Windows.Controls.RadioButton)((System.Windows.Controls.Panel)settings.FindName("Pages")).Children[4]).IsChecked = true;
+        Shot(settings, "settings-general");
         var black = new Look(Colors.Black, BarShape.Dock, BarFinish.Glass);
         Tile Of(InstalledApp a, bool open) => new() { Kind = TileKind.App, Key = a.Id, Id = a.Id, Name = a.Name, Shown = Apps.PictureAsync(a.Id, 100).Result, Windows = open ? [new(0, a.Name, null, null, null)] : [] };
         var some = Apps.ListAsync().Result.Where(a => a.Name is "Excel" or "Word" or "Notepad" or "Calculator" or "Paint").ToList();
@@ -219,6 +223,21 @@ static class Program
 
     static void Logic()
     {
+        // Updates: only a newer version with a proper sum counts, and the old file comes back when a new one cannot be put in place.
+        string Feed(string version, string sha) => $$"""{"version":"{{version}}","sha256":"{{sha}}","notes":" New "}""";
+        var (sum, now) = (new string('a', 64), new Version(0, 5, 0));
+        bool Refused(string json) { try { Updater.Read(json, now); return false; } catch (System.Text.Json.JsonException) { return true; } }
+        Check("a newer version counts", Updater.Read(Feed("0.10.0", sum), now) is { Notes: "New" });
+        Check("the same or an older one does not", Updater.Read(Feed("0.5.0", sum), now) is null && Updater.Read(Feed("0.4.9", sum), now) is null);
+        Check("a damaged feed is refused", new[] { Feed("0.6.0", "abc"), Feed("../0.6", sum), Feed("0.6", sum), "[]", "3", "null", "{}", "<html>" }.All(Refused));
+        var place = Directory.CreateTempSubdirectory("DockCheck").FullName;
+        var (target, with) = (Path.Combine(place, "app.exe"), Path.Combine(place, "new.exe"));
+        File.WriteAllText(target, "old"); File.WriteAllText(with, "new");
+        using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read)) Check("a file in use is left alone", !Updater.Replace(target, with, 2) && File.ReadAllText(target) == "old" && !File.Exists(target + ".old"));
+        using (new FileStream(with, FileMode.Open, FileAccess.Read, FileShare.None)) Check("the old one comes back", !Updater.Replace(target, with, 2) && File.ReadAllText(target) == "old" && !File.Exists(target + ".old"));
+        Check("the new one takes its place", Updater.Replace(target, with, 2) && File.ReadAllText(target) == "new" && File.ReadAllText(target + ".old") == "old");
+        Directory.Delete(place, true);
+
         var view = View(new(Colors.Black, BarShape.Dock, BarFinish.Glass), []);
         view = new DockView { WantedIcon = 50, Zoom = 1.8, WidestBar = 1400 };
         view.SetLook(new(Colors.Black, BarShape.Dock, BarFinish.Glass));

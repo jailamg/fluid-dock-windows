@@ -63,6 +63,9 @@ public sealed class DockWindow : Window
         _pictureTimer.Tick += (_, _) => { _pictureTimer.Stop(); _picturePixels = PicturePixels; Load(); };
         SourceInitialized += OnSource;
         Loaded += (_, _) => { ShowTheme(); Sync(); ShowOrHide(); _watcher.Start(); };
+#if DEBUG
+        if (Environment.GetEnvironmentVariable("DOCK_PAGE") is { } first) Loaded += (_, _) => OpenSettings(first);
+#endif
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(PlaceWindow);
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
 
@@ -314,11 +317,14 @@ public sealed class DockWindow : Window
         PutTaskbarBack();
     }
 
-    public void OpenSettings()
+    public void OpenSettings() => OpenSettings(null);
+
+    public void OpenSettings(string? page)
     {
-        if (_settingsWindow is not null) { _settingsWindow.Activate(); return; }
+        if (_settingsWindow is not null) { if (page is not null) _settingsWindow.ShowPage(page); _settingsWindow.Activate(); return; }
         _settingsWindow = new SettingsWindow(_settings, SettingsChanged, UseProfile);
         _settingsWindow.Closed += (_, _) => { _settingsWindow = null; ShowOrHide(); };
+        if (page is not null) _settingsWindow.ShowPage(page);
         _settingsWindow.Show();
         _settingsWindow.Activate();
         ShowOrHide();
@@ -678,7 +684,7 @@ public sealed class DockWindow : Window
         {
             rows.AddRange(ProfileRows());
             rows.Add(null);
-            rows.Add(new("Change profiles…", "\uE70F", () => { OpenSettings(); _settingsWindow?.ShowPage("Profiles"); }));
+            rows.Add(new("Change profiles…", "\uE70F", () => OpenSettings("Profiles")));
         }
         else if (tile is { Kind: TileKind.Bin })
         {
@@ -691,6 +697,7 @@ public sealed class DockWindow : Window
             rows.Add(new("Add a folder…", "\uE8F4", AddFolder));
             rows.Add(null);
             if (_settings.Profiles.Count > 1) { rows.AddRange(ProfileRows()); rows.Add(null); }
+            if (Updater.Found is { } update) rows.Add(new($"Update to {update.Version}…", "\uE896", () => OpenSettings("General")));
             rows.Add(new("Exit", "\uE7E8", () => Application.Current.Shutdown()));
         }
         if (tile is null or { Kind: TileKind.Launcher or TileKind.Bin }) rows.Insert(tile is null ? rows.Count - 1 : rows.Count, new("Dock settings…", "\uE713", OpenSettings));

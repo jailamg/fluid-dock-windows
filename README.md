@@ -25,6 +25,7 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 - **Lies on any edge**: bottom, top, left or right.
 - **Themes for festivals**: Christmas, New Year, Chinese New Year, Hari Raya, Deepavali, Merdeka and Halloween come by themselves on their days, each with a character that walks on the dock. Rain can be chosen at any time. On **birthdays** you enter there is cake, a banner with the name, and balloons that burst under the mouse. The mouse goes through all of it.
 - **Settings**: position, theme, icon size, zoom, when it shows, colour, shape, finish, hiding the Windows taskbar, and starting with Windows.
+- **Updates itself**: looks for a new version once a day, says so once, and installs it only when you click. Nothing about you is sent.
 
 ![Christmas and Chinese New Year](docs/themes.png)
 
@@ -42,7 +43,10 @@ the dock counts notifications that came since the app was last in front, and rea
 Needs the .NET 10 SDK. `publish.ps1` makes one exe, `dist\FluidDock.exe`, that runs without installing anything.
 Settings are in `%APPDATA%\FluidDock`.
 
+`tools\release.ps1 -Notes "What is new"` publishes the version in `FluidDock.csproj` to [fluid-dock-releases](https://github.com/jailamg/fluid-dock-releases), where the app looks for updates. `-Try` does everything but publish.
+
 `tests/DockCheck` checks the app: `logic`, `apps`, `files`, `pictures <folder>`, `themes <folder>`, `figures <folder>` and `windows <folder>` run quietly.
+`update <older exe> <newer exe> <folder>` goes through a whole update from a small server on this PC, with two Debug builds, and `github` does it from the real releases.
 `cover`, `taskbar`, `theme`, `sides`, `menu`, `features` and `live` start the real app; the last four use the mouse for up to a minute, once nobody has used the PC for a while.
 
 ## Licence

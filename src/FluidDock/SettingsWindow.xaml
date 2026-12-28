@@ -188,6 +188,20 @@
                             <TextBlock x:Name="AboutDeveloper" Style="{StaticResource Help}"/>
                         </StackPanel>
                     </Border>
+                    <Border Style="{StaticResource Group}">
+                        <StackPanel>
+                            <TextBlock Text="Updates" Style="{StaticResource Heading}"/>
+                            <TextBlock x:Name="UpdateStatus" Style="{StaticResource Help}" Margin="0,0,0,8" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock x:Name="UpdateNotes" Style="{StaticResource Help}" Foreground="{StaticResource Text}" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="UpdateButton" Style="{StaticResource Chip}" Click="Update_Click"/>
+                                <Button x:Name="UpdatePage" Style="{StaticResource Chip}" Content="Open the download page" Margin="8,0,0,0" Click="UpdatePage_Click"/>
+                            </StackPanel>
+                            <TextBlock Text="Look for a new version every day" Style="{StaticResource Heading}" Margin="0,16,0,10"/>
+                            <WrapPanel x:Name="UpdateChoices"/>
+                            <TextBlock Style="{StaticResource Help}" Margin="0,9,0,0" Text="From GitHub. Nothing about you or this PC is sent, and nothing is installed until you click. Your apps and settings stay."/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </Grid>

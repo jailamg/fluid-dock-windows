@@ -55,6 +55,9 @@ public sealed class Settings
     /// <summary>Folders open above the dock instead of in File Explorer.</summary>
     public bool FoldersInDock { get; set; } = true;
     public bool Numbers { get; set; } = true;
+    public bool CheckForUpdates { get; set; } = true;
+    /// <summary>The newest version the user was told of, so that it happens once.</summary>
+    public string? ToldOfVersion { get; set; }
     /// <summary>Empty as long as there is only one dock.</summary>
     public List<Profile> Profiles { get; set; } = [];
     public string Profile { get; set; } = "";

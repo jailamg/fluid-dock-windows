@@ -76,6 +76,11 @@ public partial class SettingsWindow : Window
             { (StartupStatus.Text, StartupStatus.Visibility) = ("Windows did not allow this change.", Visibility.Visible); }
         });
 
+        Choices(UpdateChoices, [("On", true), ("Off", false)], _settings.CheckForUpdates, v => _settings.CheckForUpdates = v);
+        Updater.Changed += ShowUpdate;
+        Closed += (_, _) => Updater.Changed -= ShowUpdate;
+        ShowUpdate();
+
         var about = FileVersionInfo.GetVersionInfo(Environment.ProcessPath!);
         AboutName.Text = $"Fluid Dock {about.ProductVersion}";
         AboutDeveloper.Text = about.LegalCopyright;
@@ -93,6 +98,32 @@ public partial class SettingsWindow : Window
     }
 
     public void ShowPage(string name) { foreach (RadioButton page in Pages.Children) if (page.Content as string == name) page.IsChecked = true; }
+
+    // ---- Updates ----
+
+    private void ShowUpdate()
+    {
+        static Visibility If(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStatus.Text = Updater.Status;
+        UpdateStatus.Visibility = If(Updater.Status.Length > 0);
+        UpdateNotes.Text = Updater.Found?.Notes ?? "";
+        UpdateNotes.Visibility = If(UpdateNotes.Text.Length > 0);
+        UpdateButton.Content = Updater.Found is { } found ? $"Update to {found.Version}" : "Check for updates";
+        UpdateButton.IsEnabled = !Updater.Busy;
+        UpdatePage.Visibility = If(Updater.Found is not null);
+    }
+
+    private async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (Updater.Found is null) await Updater.CheckAsync(quiet: false);
+        else if (await Updater.InstallAsync()) Application.Current.Shutdown();
+    }
+
+    private void UpdatePage_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo(Updater.Page) { UseShellExecute = true })?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception) { } // no browser
+    }
 
     private void ExplainNumbers()
     {

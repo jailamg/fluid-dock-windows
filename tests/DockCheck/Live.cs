@@ -8,7 +8,7 @@ using FluidDock;
 /// Runs the real app with its own settings and uses the real mouse for a few seconds. It waits until nobody uses the PC,
 /// stops as soon as somebody does, and never presses a button unless the window under the mouse is the dock's own.
 /// </summary>
-static class Live
+static partial class Live
 {
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
@@ -513,7 +513,7 @@ static class Live
         }
     }
 
-    public static void Run(string exe, string folder, int wait)
+    public static void Run(string exe, string folder, int wait, bool always = false)
     {
         _folder = folder;
         Directory.CreateDirectory(folder);
@@ -521,6 +521,8 @@ static class Live
         var start = new ProcessStartInfo(exe) { UseShellExecute = false };
         start.Environment["DOCK_SETTINGS"] = Path.Combine(folder, "settings");
         start.Environment["DOCK_TRACE"] = Path.Combine(folder, "trace.txt");
+        // Another window over the place of the dock makes it sink; then only the part with "always" can drag and drop.
+        if (always) { Directory.CreateDirectory(Path.Combine(folder, "settings")); File.WriteAllText(Path.Combine(folder, "settings", "settings.json"), """{"Show":"Always"}"""); }
         Native.GetCursorPos(out var home);
         var front = Native.GetForegroundWindow();
         _app = Process.Start(start)!;
@@ -553,6 +555,7 @@ static class Live
             Tell("a file dropped on the bin leaves its folder", !File.Exists(junk));
             Calm(middle, s);
 
+            if (always) return;
             // A window of our own over the dock, and as an app in the dock
             using (var form = Form(new(middle - 250, s.Bottom - 260, 500, 250), "DockCheck window", false))
             {
