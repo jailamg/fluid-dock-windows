@@ -7,6 +7,12 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 
 ![The dock with the icons growing under the mouse](docs/hover.png)
 
+## Download
+
+Get `FluidDock.exe` from the [latest release](https://github.com/jailamg/fluid-dock-releases/releases/latest), put it in a folder of your own, and double-click it.
+It needs 64-bit Windows 10 (version 2004 or later) or Windows 11, and nothing else. Windows may warn that the app is not signed: choose *More info*, then *Run anyway*, if you downloaded it from there.
+To close it, right-click the line between the icons and choose *Exit*.
+
 ## What it does
 
 - **Icons grow under the mouse**, the edge of the bar moves like water, and an app hops while it starts.
@@ -25,7 +31,7 @@ A dock for Windows, like the one on a Mac, with the liquid look of [Dynamic Isla
 - **Lies on any edge**: bottom, top, left or right.
 - **Themes for festivals**: Christmas, New Year, Chinese New Year, Hari Raya, Deepavali, Merdeka and Halloween come by themselves on their days, each with a character that walks on the dock. Rain can be chosen at any time. On **birthdays** you enter there is cake, a banner with the name, and balloons that burst under the mouse. The mouse goes through all of it.
 - **Settings**: position, theme, icon size, zoom, when it shows, colour, shape, finish, hiding the Windows taskbar, and starting with Windows.
-- **Updates itself**: looks for a new version once a day, says so once, and installs it only when you click. Nothing about you is sent.
+- **Updates itself**: looks for a new version once a day, says so once, and installs it only when you click. Nothing about you or your PC is sent.
 
 ![Christmas and Chinese New Year](docs/themes.png)
 
