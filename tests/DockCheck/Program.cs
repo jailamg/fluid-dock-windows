@@ -29,7 +29,8 @@ static class Program
             case "windows": Windows(args[1]); break;
             case "taskbar": Live.Taskbar(args[1], args[2]); break;
             case "open": Live.Open(args[1]); break;
-            case "update": Live.Update(args[1], args[2], args[3]); break;
+            case "update": Live.Update(args[1], args[2], args[3], args.Length > 4); break;
+            case "signed": Check("the app takes this signature", Updater.IsSigned(File.ReadAllBytes(args[1]), File.ReadAllText(args[1] + ".sig"), Updater.Maker)); break;
             case "github": Live.UpdateFromGitHub(args[1], args[2], args[3]); break;
             case "menu": Live.Menu(args[1], args[2], int.Parse(args[3])); break;
             case "sides": Live.Sides(args[1], args[2], int.Parse(args[3])); break;
@@ -37,7 +38,7 @@ static class Program
             case "theme": Live.Theme(args[1], args[2], int.Parse(args[3])); break;
             case "features": Live.Features(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
             case "live": Live.Run(args[1], args[2], int.Parse(args[3]), args.Length > 4); break;
-            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | update <older exe> <newer exe> <folder> | github <older exe> <version> <folder> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait> [always]"); return 2;
+            default: Console.WriteLine("pictures <folder> | logic | apps | files | figures <folder> | themes <folder> | windows <folder> | taskbar <exe> <folder> | open <released exe> | signed <latest.json> | update <older exe> <newer exe> <folder> [race] | github <older exe> <version> <folder> | sides <exe> <folder> <seconds to wait> | menu <exe> <folder> <seconds to wait> | live <exe> <folder> <seconds to wait> [always]"); return 2;
         }
         return _failed == 0 ? 0 : 1;
     }
@@ -230,6 +231,14 @@ static class Program
         Check("a newer version counts", Updater.Read(Feed("0.10.0", sum), now) is { Notes: "New" });
         Check("the same or an older one does not", Updater.Read(Feed("0.5.0", sum), now) is null && Updater.Read(Feed("0.4.9", sum), now) is null);
         Check("a damaged feed is refused", new[] { Feed("0.6.0", "abc"), Feed("../0.6", sum), Feed("0.6", sum), "[]", "3", "null", "{}", "<html>" }.All(Refused));
+        using (var maker = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256))
+        {
+            var q = maker.ExportParameters(false).Q;
+            var (key, latest) = (Convert.ToBase64String([.. q.X!, .. q.Y!]), System.Text.Encoding.UTF8.GetBytes(Feed("0.6.0", sum)));
+            var signature = Convert.ToBase64String(maker.SignData(latest, System.Security.Cryptography.HashAlgorithmName.SHA256));
+            Check("a right signature counts", Updater.IsSigned(latest, signature + "\n", key));
+            Check("another text, key or signature does not", !Updater.IsSigned([.. latest, 32], signature, key) && !Updater.IsSigned(latest, signature, Updater.Maker) && !new[] { "", "x", "AAAA", key }.Any(s => Updater.IsSigned(latest, s, key)));
+        }
         var place = Directory.CreateTempSubdirectory("DockCheck").FullName;
         var (target, with) = (Path.Combine(place, "app.exe"), Path.Combine(place, "new.exe"));
         File.WriteAllText(target, "old"); File.WriteAllText(with, "new");

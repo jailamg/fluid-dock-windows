@@ -1,9 +1,12 @@
 # Publishes the version in FluidDock.csproj for everyone: the app looks at the releases of the public repository, which holds nothing else.
 #   .\tools\release.ps1 -Notes "What is new, for the user"
-# Raise <Version> in src\FluidDock\FluidDock.csproj first. A dock running from dist is left alone. -Try builds and checks, and publishes nothing.
+# It signs the version with the key of signing-key.ps1. Raise <Version> in src\FluidDock\FluidDock.csproj first. A dock running from dist is left alone. -Try builds and checks, and publishes nothing.
 param([Parameter(Mandatory)][string]$Notes, [switch]$Try)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. "$PSScriptRoot\signing-key.ps1"
+$updater = Get-Content "$root\src\FluidDock\Updater.cs" -Raw
+if (-not $updater.Contains("Maker = `"$(Get-PublicKey)`"")) { throw 'The key on this PC is not the one the app knows. Every app out there would refuse this version.' }
 $repo = [regex]::Match((Get-Content "$root\src\FluidDock\Updater.cs" -Raw), 'Repo = "([^"]+)"').Groups[1].Value
 $version = [regex]::Match((Get-Content "$root\src\FluidDock\FluidDock.csproj" -Raw), '<Version>(\d+\.\d+\.\d+)</Version>').Groups[1].Value
 if (-not $repo -or -not $version) { throw 'No repository in Updater.cs, or no version like 1.2.3 in FluidDock.csproj.' }
@@ -28,8 +31,11 @@ foreach ($file in $found) {
 $sum = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
 $json = [ordered]@{ version = $version; sha256 = $sum; notes = $Notes } | ConvertTo-Json
 [IO.File]::WriteAllText("$to\latest.json", $json, (New-Object Text.UTF8Encoding($false)))
+$signer = Get-Signer
+$signature = $signer.SignData([IO.File]::ReadAllBytes("$to\latest.json"), [Security.Cryptography.HashAlgorithmName]::SHA256)
+[IO.File]::WriteAllText("$to\latest.json.sig", [Convert]::ToBase64String($signature))
 [IO.File]::WriteAllText("$to\notes.txt", $Notes, (New-Object Text.UTF8Encoding($false)))
 Write-Host "Fluid Dock $version, sha256 $sum"
 if ($Try) { Write-Host 'Nothing was published.'; exit 0 }
-gh release create "v$version" $exe "$to\latest.json" --repo $repo --title "Fluid Dock $version" --notes-file "$to\notes.txt"
+gh release create "v$version" $exe "$to\latest.json" "$to\latest.json.sig" --repo $repo --title "Fluid Dock $version" --notes-file "$to\notes.txt"
 if ($LASTEXITCODE) { throw 'GitHub did not take the release.' }

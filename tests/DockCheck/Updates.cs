@@ -9,10 +9,15 @@ using FluidDock;
 
 static partial class Live
 {
-    public static void Update(string older, string newer, string folder)
+    /// <summary>With race, the download ends at another moment each time, to meet what the app does by itself after its start.</summary>
+    public static void Update(string older, string newer, string folder, bool race = false)
     {
         var version = FileVersionInfo.GetVersionInfo(newer).ProductVersion!;
-        var (wrong, asked) = (true, new List<string>());
+        var (wrong, sign, asked, late) = (!race, race ? "maker" : "no", new List<string>(), 0);
+        using var maker = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var q = maker.ExportParameters(false).Q;
+        Environment.SetEnvironmentVariable("DOCK_KEY", Convert.ToBase64String([.. q.X!, .. q.Y!]));
         using var server = new HttpListener { Prefixes = { "http://localhost:47831/" } };
         server.Start();
         _ = Task.Run(async () =>
@@ -24,14 +29,29 @@ static partial class Live
                     var path = one.Request.Url!.AbsolutePath;
                     lock (asked) asked.Add(path);
                     var sha = wrong ? new string('0', 64) : Hash(newer);
-                    if (path == "/latest/download/latest.json") one.Response.OutputStream.Write(System.Text.Encoding.UTF8.GetBytes($$"""{"version":"{{version}}","sha256":"{{sha}}","notes":"What is new"}"""));
-                    else if (path == $"/download/v{version}/FluidDock.exe") { using var file = File.OpenRead(newer); one.Response.ContentLength64 = file.Length; file.CopyTo(one.Response.OutputStream); }
+                    var latest = System.Text.Encoding.UTF8.GetBytes($$"""{"version":"{{version}}","sha256":"{{sha}}","notes":"What is new"}""");
+                    if (path == "/latest/download/latest.json") one.Response.OutputStream.Write(latest);
+                    else if (path == "/latest/download/latest.json.sig" && sign != "no") one.Response.OutputStream.Write(System.Text.Encoding.ASCII.GetBytes(Convert.ToBase64String((sign == "stranger" ? stranger : maker).SignData(latest, HashAlgorithmName.SHA256))));
+                    else if (path == $"/download/v{version}/FluidDock.exe") { Thread.Sleep(late); using var file = File.OpenRead(newer); one.Response.ContentLength64 = file.Length; file.CopyTo(one.Response.OutputStream); }
                     else one.Response.StatusCode = 404;
                     one.Response.Close();
                 }
                 catch (Exception e) when (e is HttpListenerException or ObjectDisposedException) { }
         });
         Environment.SetEnvironmentVariable("DOCK_FEED", "http://localhost:47831/");
+        if (race)
+        {
+            Environment.SetEnvironmentVariable("DOCK_TRACE", Path.Combine(Directory.CreateDirectory(folder).FullName, "trace"));
+            for (; late < 3000; late += 250)
+                Install(older, version, Path.Combine(folder, late.ToString()), () =>
+                {
+                    var message = false;
+                    for (var i = 0; i < 60 && !message && !_app.WaitForExit(400); i++) message = Part("The download did not finish. Nothing was changed.", ControlType.Text, 1) is not null;
+                    Tell($"a download that ends {late} ms later arrives", _app.HasExited);
+                    if (_app.HasExited) Running(Path.Combine(_folder, "app", "FluidDock.exe"), _app.Id); // it can be closed only once it is there
+                });
+            return;
+        }
         Install(older, version, folder, () =>
         {
             Tell("a damaged download is not used", Part("The download was damaged, so it was not used. Nothing was changed.", ControlType.Text, 300) is not null && !_app.HasExited);
@@ -41,6 +61,15 @@ static partial class Live
             Tell("nor the second time", Part("The download was damaged, so it was not used. Nothing was changed.", ControlType.Text, 300) is not null && !_app.HasExited);
             foreach (var w in Own()) Native.AskToClose(w);
             _app.WaitForExit(8000);
+        }, () =>
+        {
+            foreach (var by in new[] { "no", "stranger" })
+            {
+                sign = by;
+                Push("Check for updates");
+                Tell(by == "no" ? "a version without a signature is refused" : "and one signed with another key", Part("A new version was found, but it is not signed by the maker of Fluid Dock, so it is not offered.", ControlType.Text, 100) is not null && Part("Update to " + version, ControlType.Button, 1) is null);
+            }
+            sign = "maker";
         });
         Install(older, version, folder, () => Arrives(Path.Combine(folder, "app", "FluidDock.exe"), version, Hash(newer)));
         lock (asked) Console.WriteLine("     asked for: " + string.Join(", ", asked.Distinct()));
@@ -50,17 +79,19 @@ static partial class Live
     public static void UpdateFromGitHub(string older, string version, string folder) =>
         Install(older, version, folder, () => Arrives(Path.Combine(folder, "app", "FluidDock.exe"), version, null));
 
-    static void Install(string older, string version, string folder, Action then)
+    static void Install(string older, string version, string folder, Action then, Action? first = null)
     {
         _folder = folder;
         var app = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "app")).FullName, "FluidDock.exe");
         var settings = Directory.CreateDirectory(Path.Combine(folder, "settings")).FullName;
+        if (Path.Combine(Path.GetTempPath(), "FluidDock-update") is var left0 && Directory.Exists(left0)) Directory.Delete(left0, true); // of a round before, stopped before it tidied up
         File.Copy(older, app, true);
         File.WriteAllText(Path.Combine(settings, "settings.json"), """{"IconSize":61,"Theme":"Off","Show":"OnHover"}""");
         Environment.SetEnvironmentVariable("DOCK_PAGE", "General");
         _app = Start(app, settings);
         try
         {
+            first?.Invoke();
             if (!Push("Check for updates")) return;
             Tell("the new version is found", Part("Update to " + version, ControlType.Button, 300) is not null);
             Tell("nothing is downloaded before a click", !Directory.Exists(Path.Combine(Path.GetTempPath(), "FluidDock-update")));
@@ -69,7 +100,7 @@ static partial class Live
         finally
         {
             foreach (var left in Process.GetProcessesByName("FluidDock"))
-                try { if (left.MainModule?.FileName is { } file && file.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) left.Kill(); }
+                try { if (left.MainModule?.FileName is { } file && file.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) { left.Kill(); left.WaitForExit(5000); } }
                 catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { }
         }
     }
@@ -77,13 +108,16 @@ static partial class Live
     static void Arrives(string app, string version, string? hash)
     {
         var old = _app;
-        Tell("the old version closes", old.WaitForExit(240_000), old.HasExited ? $"exit {old.ExitCode}" : null);
-        Process? now = null;
-        for (var i = 0; i < 300 && now is null; i++)
+        var (since, failed) = (Stopwatch.StartNew(), false);
+        while (!failed && !old.WaitForExit(500) && since.ElapsedMilliseconds < (hash is null ? 240_000 : 60_000)) failed = Part("The download did not finish. Nothing was changed.", ControlType.Text, 1) is not null;
+        if (failed || !old.HasExited)
         {
-            Thread.Sleep(100);
-            now = Process.GetProcessesByName("FluidDock").FirstOrDefault(p => { try { return p.Id != old.Id && string.Equals(p.MainModule?.FileName, app, StringComparison.OrdinalIgnoreCase); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; } });
+            string Said() { foreach (var w in Own().Where(w => Native.Title(w).Contains("settings"))) return string.Join(" / ", AutomationElement.FromHandle(w).FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text)).Cast<AutomationElement>().Select(e => e.Current.Name).SkipWhile(n => n != "Updates").Take(3)); return "no Settings window"; }
+            Tell("the old version closes", false, $"{Said()}; answers {Answers()}; {old.Threads.Count} threads");
+            return;
         }
+        Tell("the old version closes", true, $"exit {old.ExitCode}");
+        var now = Running(app, old.Id);
         Tell("the new one starts from the same place", now is not null, now is null ? null : FileVersionInfo.GetVersionInfo(app).ProductVersion);
         if (now is null) return;
         if (hash is not null) Tell("it is the file that was published", Hash(app) == hash);
@@ -102,6 +136,13 @@ static partial class Live
         Tell("nothing is left behind", tidy && Directory.GetFiles(Path.GetDirectoryName(app)!).Length == 1);
         foreach (var w in Own()) Native.AskToClose(w);
         Tell("it closes", now.WaitForExit(8000));
+    }
+
+    static Process? Running(string app, int not)
+    {
+        for (var i = 0; i < 300; i++, Thread.Sleep(100))
+            if (Process.GetProcessesByName("FluidDock").FirstOrDefault(p => { try { return p.Id != not && string.Equals(p.MainModule?.FileName, app, StringComparison.OrdinalIgnoreCase); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; } }) is { } found) return found;
+        return null;
     }
 
     static bool Push(string button)

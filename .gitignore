@@ -7,3 +7,6 @@ dist/
 .env
 *.local.json
 secrets.json
+# The key that signs updates, should a copy ever land here
+*fluid-dock-key*
+update-key

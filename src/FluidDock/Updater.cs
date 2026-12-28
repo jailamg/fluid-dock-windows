@@ -11,7 +11,8 @@ public sealed record Update(Version Version, string Sha256, string Notes);
 
 /// <summary>
 /// New versions come from the releases of a public repository that holds nothing else. Each has FluidDock.exe and latest.json
-/// (version, sha256, notes). Nothing about the user or the PC is sent, and nothing is installed without a click.
+/// (version, sha256, notes), signed in latest.json.sig with a key that is not on GitHub (tools/signing-key.ps1): whoever gets into
+/// the account still cannot send out a version that this app takes. Nothing about the user or the PC is sent, and nothing is installed without a click.
 ///
 /// A running exe must not be renamed or replaced: it still reads parts of itself from that path. So this copy starts the
 /// new one from the temporary folder and closes; the new one waits for that, takes the place of the old file, and starts from there.
@@ -19,6 +20,8 @@ public sealed record Update(Version Version, string Sha256, string Notes);
 public static class Updater
 {
     public const string Repo = "jailamg/fluid-dock-releases", Page = $"https://github.com/{Repo}/releases/latest";
+    /// <summary>The public half of the key: where it lies on the curve P-256, X and Y.</summary>
+    internal const string Maker = "IJ64a7SgFDwY3XVKCCKeUJi5HcafoVLIpm617YUuieiyEOCS8UDfZ0pQFfflyLZtvVpKtc9IpL9RQGLxS9o+zQ==";
     private const string Install = "--install";
     /// <summary>Told to the app when it starts again after an update.</summary>
     public const string Done = "--updated", NotDone = "--not-updated";
@@ -47,6 +50,18 @@ public static class Updater
         }
     }
 
+    private static string Key
+    {
+        get
+        {
+#if DEBUG
+            return Environment.GetEnvironmentVariable("DOCK_KEY") ?? Maker;
+#else
+            return Maker;
+#endif
+        }
+    }
+
     private static string Releases => Test ?? $"https://github.com/{Repo}/releases/";
     private static string FileOf(Version version, string name) => $"{Releases}download/v{version}/{name}";
 
@@ -65,13 +80,14 @@ public static class Updater
     public static async Task CheckAsync(bool quiet)
     {
         if (Busy) return;
-        var before = Status;
+        var (before, known) = (Status, Found);
         Say("Looking for a new version…", true);
         try
         {
             Found = await LatestAsync();
-            Say(Found is { } f ? $"Version {f.Version} is ready to download." : "This is the newest version.", false);
+            Say(quiet && Found is not null && Found == known ? before : Found is { } f ? $"Version {f.Version} is ready to download." : "This is the newest version.", false);
         }
+        catch (InvalidDataException) { Found = null; Say("A new version was found, but it is not signed by the maker of Fluid Dock, so it is not offered.", false); }
         catch (Exception e) when (IsExpected(e)) { Say(quiet ? before : "Could not look for a new version. Check the internet connection and try again.", false); }
     }
 
@@ -82,6 +98,7 @@ public static class Updater
         Say("Downloading…", true);
         try
         {
+            await _cleaning; // that of the start must not take the new download with it
             if (!CanWriteBeside(here)) { Say($"Fluid Dock may not change files in {Path.GetDirectoryName(here)}. Move FluidDock.exe to a folder of your own, or download the new version yourself.", false); return false; }
             var file = await DownloadAsync(update, percent => Say($"Downloading… {percent}%", true));
             Say("Starting the new version…", true);
@@ -89,7 +106,14 @@ public static class Updater
             return true;
         }
         catch (InvalidDataException) { Clean(); Say("The download was damaged, so it was not used. Nothing was changed.", false); }
-        catch (Exception e) when (IsExpected(e)) { Clean(); Say("The download did not finish. Nothing was changed.", false); }
+        catch (Exception e) when (IsExpected(e))
+        {
+#if DEBUG
+            if (Environment.GetEnvironmentVariable("DOCK_TRACE") is { } trace) File.AppendAllText(trace + ".update", $"{e}\n");
+#endif
+            Clean();
+            Say("The download did not finish. Nothing was changed.", false);
+        }
         return false;
     }
 
@@ -105,11 +129,28 @@ public static class Updater
         if (Test is null)
             try
             {
-                var name = JsonNode.Parse(await TextAsync($"https://api.github.com/repos/{Repo}/releases/latest"))?["tag_name"]?.ToString();
+                var name = JsonNode.Parse(await BytesAsync($"https://api.github.com/repos/{Repo}/releases/latest"))?["tag_name"]?.ToString();
                 if (Version.TryParse(name?.TrimStart('v'), out var newest)) feed = FileOf(newest, "latest.json");
             }
             catch (Exception e) when (IsExpected(e)) { }
-        return Read(await TextAsync(feed), Current);
+        var latest = await BytesAsync(feed);
+        if (Read(System.Text.Encoding.UTF8.GetString(latest), Current) is not { } update) return null;
+        byte[] signature = [];
+        try { signature = await BytesAsync(feed + ".sig"); }
+        catch (HttpRequestException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound) { } // not signed at all
+        return IsSigned(latest, System.Text.Encoding.ASCII.GetString(signature), Key) ? update : throw new InvalidDataException();
+    }
+
+    /// <summary>The whole of latest.json is signed, and with the sum in it the exe too.</summary>
+    internal static bool IsSigned(byte[] what, string signature, string key)
+    {
+        try
+        {
+            var q = Convert.FromBase64String(key);
+            using var maker = ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP256, Q = new() { X = q[..32], Y = q[32..] } });
+            return maker.VerifyData(what, Convert.FromBase64String(signature.Trim()), HashAlgorithmName.SHA256);
+        }
+        catch (Exception e) when (e is FormatException or CryptographicException) { return false; }
     }
 
     /// <summary>Null when it is not newer. Throws when it is not what it should be.</summary>
@@ -125,10 +166,10 @@ public static class Updater
         catch (InvalidOperationException) { throw new JsonException(); } // JSON, but of another shape
     }
 
-    private static async Task<string> TextAsync(string address)
+    private static async Task<byte[]> BytesAsync(string address)
     {
         using var stop = new CancellationTokenSource(Patience);
-        return await Http.GetStringAsync(address, stop.Token);
+        return await Http.GetByteArrayAsync(address, stop.Token);
     }
 
     private static async Task<string> DownloadAsync(Update update, Action<int> progress)
@@ -208,13 +249,18 @@ public static class Updater
             }
     }
 
+    private static Task _cleaning = Task.CompletedTask;
+
     /// <summary>What an update leaves behind, once the new version runs.</summary>
     public static async Task CleanUpAsync()
     {
         for (var i = 0; i < 10; i++)
         {
             await Task.Delay(3000);
-            if (await Task.Run(Clean) && Remove(Environment.ProcessPath + ".old")) return;
+            if (Busy) continue; // a download is using the folder
+            var cleaning = Task.Run(() => Clean() && Remove(Environment.ProcessPath + ".old"));
+            _cleaning = cleaning;
+            if (await cleaning) return;
         }
     }
 
